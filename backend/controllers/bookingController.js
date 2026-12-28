@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import Booking from '../models/Booking.js';
+import User from '../models/User.js';
 import Venue from '../models/Venue.js';
+import { sendBookingEmail } from '../utils/mailer.js';
 import { checkVenueSlotAvailability } from '../utils/slotAvailability.js';
 
 const HOLD_MINUTES = 15;
@@ -214,6 +216,20 @@ export const cancelBooking = async (req, res, next) => {
         booking.slotHoldExpiresAt = undefined;
         booking.cancellationReason = req.body?.reason || 'Cancelled by user';
         await booking.save();
+
+        // Non-blocking cancellation email dispatch
+        User.findById(booking.renterId)
+            .select('fullname email')
+            .then((renter) => {
+                if (!renter?.email) return;
+                return sendBookingEmail({
+                    bookingId: booking._id,
+                    event: 'cancellation',
+                    to: renter.email,
+                    recipientName: renter.fullname,
+                });
+            })
+            .catch((err) => console.error('Cancellation email error:', err.message));
 
         res.status(200).json({ success: true, booking });
     } catch (error) {
