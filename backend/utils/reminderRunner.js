@@ -1,3 +1,4 @@
+import '../models/User.js';
 import Booking from '../models/Booking.js';
 import { sendBookingEmail } from './mailer.js';
 
