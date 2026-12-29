@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import api from '../api/client';
-import { downloadFile } from '../utils/download';
+import { downloadCsvFallback, downloadFile } from '../utils/download';
 
 const isVenueApproved = (v) =>
     v.approvalStatus ? v.approvalStatus === 'approved' : Boolean(v.isApproved);
@@ -13,6 +13,33 @@ const slugifyName = (val = '') =>
         .replace(/[\s_-]+/g, '_')
         .slice(0, 40);
 
+const toLocalDateKey = (value) => {
+    if (!value) return '';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+};
+
+const formatDateDDMMYYYY = (value) => {
+    if (!value) return '—';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('en-GB');
+};
+
+const formatDateTimeDDMMYYYY = (value) => {
+    if (!value) return '—';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '—';
+    return `${d.toLocaleDateString('en-GB')} ${d.toLocaleTimeString('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit',
+    })}`;
+};
+
 const bookingBadge = (status) => {
     const map = {
         confirmed: 'success',
@@ -21,6 +48,89 @@ const bookingBadge = (status) => {
         expired: 'secondary',
     };
     return map[status] || 'secondary';
+};
+
+const mapTransactionsToCsvRows = (items) =>
+    items.map((t) => ({
+        Receipt: t.mpesaReceiptNumber || '',
+        BookingRef: t.bookingId?.referenceCode || '',
+        Phone: t.phoneNumber || '',
+        Amount_KES: Number(t.amount || 0),
+        Status: t.status || '',
+        Date: formatDateTimeDDMMYYYY(t.createdAt),
+    }));
+
+const mapInspectBookingsToCsvRows = (items) =>
+    items.map((b) => ({
+        Reference: b.referenceCode || '',
+        Venue: b.venueId?.title || 'Venue',
+        Renter: b.renterId?.fullname || 'Renter',
+        Date: formatDateDDMMYYYY(b.bookingDate),
+        AmountPaid_KES: Number(b.amountPaid || 0),
+        Status: b.status || '',
+    }));
+
+const PaginationBar = ({
+    page,
+    totalPages,
+    totalItems,
+    pageSize,
+    onPageChange,
+    onPageSizeChange,
+}) => {
+    const showingStart = totalItems === 0 ? 0 : (page - 1) * pageSize + 1;
+    const showingEnd = Math.min(totalItems, page * pageSize);
+
+    return (
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2 small text-muted">
+            <div className="d-flex align-items-center gap-2">
+                <span>
+                    Showing {showingStart}–{showingEnd} of {totalItems}
+                </span>
+                <select
+                    className="form-select form-select-sm"
+                    style={{ width: 'auto' }}
+                    aria-label="Rows per page"
+                    value={pageSize}
+                    onChange={(e) => onPageSizeChange(Number(e.target.value))}
+                >
+                    <option value={5}>5 / page</option>
+                    <option value={10}>10 / page</option>
+                    <option value={25}>25 / page</option>
+                </select>
+            </div>
+
+            <div className="d-flex align-items-center gap-1">
+                <button
+                    type="button"
+                    className="btn btn-outline-secondary btn-sm"
+                    disabled={page <= 1}
+                    onClick={() => onPageChange(Math.max(1, page - 1))}
+                >
+                    Prev
+                </button>
+                {Array.from({ length: totalPages }, (_, i) => i + 1).map((num) => (
+                    <button
+                        key={num}
+                        type="button"
+                        className={`btn btn-sm ${num === page ? 'btn-dark' : 'btn-outline-secondary'
+                            }`}
+                        onClick={() => onPageChange(num)}
+                    >
+                        {num}
+                    </button>
+                ))}
+                <button
+                    type="button"
+                    className="btn btn-outline-secondary btn-sm"
+                    disabled={page >= totalPages}
+                    onClick={() => onPageChange(Math.min(totalPages, page + 1))}
+                >
+                    Next
+                </button>
+            </div>
+        </div>
+    );
 };
 
 const AdminDashboard = () => {
@@ -37,17 +147,22 @@ const AdminDashboard = () => {
     const [transactions, setTransactions] = useState([]);
     const [txFilter, setTxFilter] = useState({ status: '', startDate: '', endDate: '' });
     const [searchQuery, setSearchQuery] = useState('');
+    const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(10);
     const [msg, setMsg] = useState('');
     const [loading, setLoading] = useState(true);
     const [exporting, setExporting] = useState(false);
     const [busyId, setBusyId] = useState(null);
 
     // Inspect modal state
-    const [inspect, setInspect] = useState(null); // { title, subtitle, params, fileLabel }
+    const [inspect, setInspect] = useState(null);
     const [inspectBookings, setInspectBookings] = useState([]);
+    const [inspectPage, setInspectPage] = useState(1);
+    const [inspectPageSize, setInspectPageSize] = useState(5);
     const [inspectLoading, setInspectLoading] = useState(false);
     const [inspectExporting, setInspectExporting] = useState(false);
     const [downloadingId, setDownloadingId] = useState(null);
+    const [emailingId, setEmailingId] = useState(null);
 
     const loadAdminData = async () => {
         setLoading(true);
@@ -101,6 +216,14 @@ const AdminDashboard = () => {
 
     const handleFilterTransactions = async (e) => {
         e.preventDefault();
+        if (
+            txFilter.startDate &&
+            txFilter.endDate &&
+            txFilter.startDate > txFilter.endDate
+        ) {
+            setMsg('Start date cannot be after end date.');
+            return;
+        }
         try {
             const params = {};
             if (txFilter.status) params.status = txFilter.status;
@@ -108,13 +231,99 @@ const AdminDashboard = () => {
             if (txFilter.endDate) params.endDate = txFilter.endDate;
             const { data } = await api.get('/admin/transactions', { params });
             setTransactions(data.transactions || []);
+            setPage(1);
         } catch (err) {
             setMsg(err.response?.data?.message || 'Filter failed');
         }
     };
 
+    const q = searchQuery.trim().toLowerCase();
+    const filteredUsers = useMemo(
+        () =>
+            q
+                ? users.filter(
+                    (u) =>
+                        u.fullname?.toLowerCase().includes(q) ||
+                        u.email?.toLowerCase().includes(q) ||
+                        u.role?.toLowerCase().includes(q)
+                )
+                : users,
+        [users, q]
+    );
+
+    const filteredVenues = useMemo(
+        () =>
+            q
+                ? venues.filter(
+                    (v) =>
+                        v.title?.toLowerCase().includes(q) ||
+                        v.location?.toLowerCase().includes(q) ||
+                        v.hostId?.fullname?.toLowerCase().includes(q)
+                )
+                : venues,
+        [venues, q]
+    );
+
+    const filteredTransactions = useMemo(
+        () =>
+            q
+                ? transactions.filter(
+                    (t) =>
+                        t.mpesaReceiptNumber?.toLowerCase().includes(q) ||
+                        t.bookingId?.referenceCode?.toLowerCase().includes(q) ||
+                        t.phoneNumber?.toLowerCase().includes(q)
+                )
+                : transactions,
+        [transactions, q]
+    );
+
+    const handleExportCsv = () => {
+        const today = toLocalDateKey(new Date());
+        if (tab === 'transactions') {
+            downloadCsvFallback(
+                mapTransactionsToCsvRows(filteredTransactions),
+                `SpaceShare-Transactions-${today}.csv`
+            );
+            setMsg('Exported transactions CSV.');
+            return;
+        }
+        if (tab === 'venues') {
+            downloadCsvFallback(
+                filteredVenues.map((v) => ({
+                    Title: v.title || '',
+                    Host: v.hostId?.fullname || 'Host',
+                    Location: v.location || '',
+                    Approval: isVenueApproved(v) ? 'Approved' : 'Pending',
+                })),
+                `SpaceShare-Venues-${today}.csv`
+            );
+            setMsg('Exported venues CSV.');
+            return;
+        }
+        downloadCsvFallback(
+            filteredUsers.map((u) => ({
+                Name: u.fullname || '',
+                Email: u.email || '',
+                Role: u.role || '',
+                Status: u.isSuspended ? 'Suspended' : 'Active',
+            })),
+            `SpaceShare-Users-${today}.csv`
+        );
+        setMsg('Exported users CSV.');
+    };
+
     const handleExportExcel = async () => {
+        if (
+            txFilter.startDate &&
+            txFilter.endDate &&
+            txFilter.startDate > txFilter.endDate
+        ) {
+            setMsg('Start date cannot be after end date.');
+            return;
+        }
+
         setExporting(true);
+        const today = toLocalDateKey(new Date());
         try {
             const params = {};
             if (txFilter.startDate) params.startDate = txFilter.startDate;
@@ -127,14 +336,19 @@ const AdminDashboard = () => {
                 };
                 if (statusMap[txFilter.status]) params.status = statusMap[txFilter.status];
             }
-            const today = new Date().toISOString().split('T')[0];
             await downloadFile(
                 '/reports/bookings/export',
                 `SpaceShare-Platform-${today}.xlsx`,
                 params
             );
         } catch (err) {
-            setMsg(err.response?.data?.message || 'Could not export bookings report');
+            downloadCsvFallback(
+                mapTransactionsToCsvRows(filteredTransactions),
+                `SpaceShare-Transactions-${today}.csv`
+            );
+            setMsg(
+                `${err.response?.data?.message || 'Excel export unavailable'} — downloaded CSV fallback instead.`
+            );
         } finally {
             setExporting(false);
         }
@@ -143,6 +357,7 @@ const AdminDashboard = () => {
     const openInspect = async ({ title, subtitle, params, fileLabel }) => {
         setInspect({ title, subtitle, params, fileLabel });
         setInspectBookings([]);
+        setInspectPage(1);
         setInspectLoading(true);
         try {
             const { data } = await api.get('/admin/bookings', { params });
@@ -157,20 +372,27 @@ const AdminDashboard = () => {
     const closeInspect = () => {
         setInspect(null);
         setInspectBookings([]);
+        setInspectPage(1);
     };
 
     const handleInspectExport = async () => {
         if (!inspect) return;
         setInspectExporting(true);
+        const today = toLocalDateKey(new Date());
         try {
-            const today = new Date().toISOString().split('T')[0];
             await downloadFile(
                 '/reports/bookings/export',
                 `SpaceShare-${inspect.fileLabel}-${today}.xlsx`,
                 { ...inspect.params, label: inspect.title }
             );
         } catch (err) {
-            setMsg(err.response?.data?.message || 'Could not export scoped report');
+            downloadCsvFallback(
+                mapInspectBookingsToCsvRows(inspectBookings),
+                `SpaceShare-${inspect.fileLabel}-${today}.csv`
+            );
+            setMsg(
+                `${err.response?.data?.message || 'Scoped Excel export unavailable'} — downloaded CSV fallback instead.`
+            );
         } finally {
             setInspectExporting(false);
         }
@@ -190,39 +412,77 @@ const AdminDashboard = () => {
         }
     };
 
-    const q = searchQuery.trim().toLowerCase();
-    const filteredUsers = q
-        ? users.filter(
-            (u) =>
-                u.fullname?.toLowerCase().includes(q) ||
-                u.email?.toLowerCase().includes(q) ||
-                u.role?.toLowerCase().includes(q)
-        )
-        : users;
+    const handleEmailReceipt = async (booking) => {
+        setEmailingId(booking._id);
+        try {
+            const targetEmail = booking.renterId?.email;
+            const { data } = await api.post(`/reports/bookings/${booking._id}/receipt/email`, {
+                ...(targetEmail ? { email: targetEmail } : {}),
+            });
+            setMsg(data.message || `Receipt emailed for ${booking.referenceCode}.`);
+        } catch (err) {
+            setMsg(err.response?.data?.message || 'Could not email receipt');
+        } finally {
+            setEmailingId(null);
+        }
+    };
 
-    const filteredVenues = q
-        ? venues.filter(
-            (v) =>
-                v.title?.toLowerCase().includes(q) ||
-                v.location?.toLowerCase().includes(q) ||
-                v.hostId?.fullname?.toLowerCase().includes(q)
-        )
-        : venues;
+    const activeItems =
+        tab === 'users'
+            ? filteredUsers
+            : tab === 'venues'
+                ? filteredVenues
+                : filteredTransactions;
 
-    const filteredTransactions = q
-        ? transactions.filter(
-            (t) =>
-                t.mpesaReceiptNumber?.toLowerCase().includes(q) ||
-                t.bookingId?.referenceCode?.toLowerCase().includes(q) ||
-                t.phoneNumber?.toLowerCase().includes(q)
-        )
-        : transactions;
+    const totalPages = Math.max(1, Math.ceil(activeItems.length / pageSize));
+
+    useEffect(() => {
+        setPage(1);
+    }, [tab, q, pageSize]);
+
+    useEffect(() => {
+        if (page > totalPages) setPage(totalPages);
+    }, [page, totalPages]);
+
+    const paginatedUsers = useMemo(() => {
+        const start = (page - 1) * pageSize;
+        return filteredUsers.slice(start, start + pageSize);
+    }, [filteredUsers, page, pageSize]);
+
+    const paginatedVenues = useMemo(() => {
+        const start = (page - 1) * pageSize;
+        return filteredVenues.slice(start, start + pageSize);
+    }, [filteredVenues, page, pageSize]);
+
+    const paginatedTransactions = useMemo(() => {
+        const start = (page - 1) * pageSize;
+        return filteredTransactions.slice(start, start + pageSize);
+    }, [filteredTransactions, page, pageSize]);
+
+    const inspectTotalPages = Math.max(1, Math.ceil(inspectBookings.length / inspectPageSize));
+
+    useEffect(() => {
+        if (inspectPage > inspectTotalPages) setInspectPage(inspectTotalPages);
+    }, [inspectPage, inspectTotalPages]);
+
+    const paginatedInspectBookings = useMemo(() => {
+        const start = (inspectPage - 1) * inspectPageSize;
+        return inspectBookings.slice(start, start + inspectPageSize);
+    }, [inspectBookings, inspectPage, inspectPageSize]);
 
     return (
         <div className="container py-4">
-            <div className="d-flex justify-content-between align-items-center mb-3">
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <h3 className="fw-bold mb-0">Admin Dashboard</h3>
                 <div className="d-flex gap-2">
+                    <button
+                        type="button"
+                        className="btn btn-outline-success btn-sm"
+                        onClick={handleExportCsv}
+                        disabled={activeItems.length === 0}
+                    >
+                        Export CSV
+                    </button>
                     <button
                         className="btn btn-success btn-sm"
                         onClick={handleExportExcel}
@@ -341,166 +601,192 @@ const AdminDashboard = () => {
             {loading ? (
                 <div className="text-muted py-4">Loading platform data...</div>
             ) : tab === 'users' ? (
-                <div className="table-responsive shadow-sm rounded border">
-                    <table className="table table-hover align-middle mb-0 bg-white">
-                        <thead className="table-light">
-                            <tr>
-                                <th>Name</th>
-                                <th>Email</th>
-                                <th>Role</th>
-                                <th>Status</th>
-                                <th className="text-end">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {filteredUsers.length === 0 ? (
+                <>
+                    <div
+                        className="table-responsive shadow-sm rounded border"
+                        style={{ maxHeight: '460px', overflowY: 'auto' }}
+                    >
+                        <table className="table table-hover align-middle mb-0 bg-white">
+                            <thead className="table-light sticky-top">
                                 <tr>
-                                    <td colSpan="5" className="text-center text-muted py-3">
-                                        No matching users found.
-                                    </td>
+                                    <th>Name</th>
+                                    <th>Email</th>
+                                    <th>Role</th>
+                                    <th>Status</th>
+                                    <th className="text-end">Action</th>
                                 </tr>
-                            ) : (
-                                filteredUsers.map((u) => {
-                                    const rolePrefix = u.role === 'host' ? 'Host' : 'Renter';
-                                    const userSlug = slugifyName(u.fullname) || rolePrefix;
-                                    const shortId = String(u._id).slice(-4);
-                                    return (
-                                        <tr key={u._id}>
-                                            <td className="fw-semibold">{u.fullname}</td>
-                                            <td className="small">{u.email}</td>
-                                            <td>
-                                                <span className="badge bg-secondary text-uppercase">
-                                                    {u.role}
-                                                </span>
-                                            </td>
-                                            <td>
-                                                <span
-                                                    className={`badge bg-${u.isSuspended ? 'danger' : 'success'
-                                                        }`}
-                                                >
-                                                    {u.isSuspended ? 'Suspended' : 'Active'}
-                                                </span>
-                                            </td>
-                                            <td className="text-end">
-                                                <div className="d-flex justify-content-end gap-2">
-                                                    <button
-                                                        className="btn btn-outline-primary btn-sm"
-                                                        onClick={() =>
-                                                            openInspect({
-                                                                title: u.fullname,
-                                                                subtitle: `${u.role.toUpperCase()} · ${u.email}`,
-                                                                params:
-                                                                    u.role === 'host'
-                                                                        ? { hostId: u._id }
-                                                                        : { renterId: u._id },
-                                                                fileLabel: `${rolePrefix}-${userSlug}-${shortId}`,
-                                                            })
-                                                        }
-                                                    >
-                                                        Inspect
-                                                    </button>
-                                                    {u.role !== 'admin' && (
-                                                        <button
-                                                            className={`btn btn-sm ${u.isSuspended
-                                                                    ? 'btn-outline-success'
-                                                                    : 'btn-outline-danger'
-                                                                }`}
-                                                            onClick={() => handleToggleSuspend(u._id)}
-                                                            disabled={busyId === u._id}
-                                                        >
-                                                            {busyId === u._id
-                                                                ? '...'
-                                                                : u.isSuspended
-                                                                    ? 'Reactivate'
-                                                                    : 'Suspend'}
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    );
-                                })
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-            ) : tab === 'venues' ? (
-                <div className="table-responsive shadow-sm rounded border">
-                    <table className="table table-hover align-middle mb-0 bg-white">
-                        <thead className="table-light">
-                            <tr>
-                                <th>Title</th>
-                                <th>Host</th>
-                                <th>Location</th>
-                                <th>Approval</th>
-                                <th className="text-end">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {filteredVenues.length === 0 ? (
-                                <tr>
-                                    <td colSpan="5" className="text-center text-muted py-3">
-                                        No matching venues found.
-                                    </td>
-                                </tr>
-                            ) : (
-                                filteredVenues.map((v) => {
-                                    const approved = isVenueApproved(v);
-                                    const venueSlug = slugifyName(v.title) || 'Venue';
-                                    const shortId = String(v._id).slice(-4);
-                                    return (
-                                        <tr key={v._id}>
-                                            <td className="fw-semibold">{v.title}</td>
-                                            <td className="small">{v.hostId?.fullname || 'Host'}</td>
-                                            <td className="small">{v.location}</td>
-                                            <td>
-                                                <span
-                                                    className={`badge bg-${approved
-                                                            ? 'success'
-                                                            : 'warning text-dark'
-                                                        }`}
-                                                >
-                                                    {approved ? 'Approved' : 'Pending'}
-                                                </span>
-                                            </td>
-                                            <td className="text-end">
-                                                <div className="d-flex justify-content-end gap-2">
-                                                    <button
-                                                        className="btn btn-outline-primary btn-sm"
-                                                        onClick={() =>
-                                                            openInspect({
-                                                                title: v.title,
-                                                                subtitle: `Host: ${v.hostId?.fullname || 'N/A'} · ${v.location}`,
-                                                                params: { venueId: v._id },
-                                                                fileLabel: `Venue-${venueSlug}-${shortId}`,
-                                                            })
-                                                        }
-                                                    >
-                                                        Inspect
-                                                    </button>
-                                                    <button
-                                                        className={`btn btn-sm ${approved
-                                                                ? 'btn-outline-warning'
-                                                                : 'btn-outline-success'
+                            </thead>
+                            <tbody>
+                                {paginatedUsers.length === 0 ? (
+                                    <tr>
+                                        <td colSpan="5" className="text-center text-muted py-3">
+                                            No matching users found.
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    paginatedUsers.map((u) => {
+                                        const rolePrefix = u.role === 'host' ? 'Host' : 'Renter';
+                                        const userSlug = slugifyName(u.fullname) || rolePrefix;
+                                        const shortId = String(u._id).slice(-4);
+                                        return (
+                                            <tr key={u._id}>
+                                                <td className="fw-semibold">{u.fullname}</td>
+                                                <td className="small">{u.email}</td>
+                                                <td>
+                                                    <span className="badge bg-secondary text-uppercase">
+                                                        {u.role}
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span
+                                                        className={`badge bg-${u.isSuspended ? 'danger' : 'success'
                                                             }`}
-                                                        onClick={() => handleToggleApprove(v._id)}
-                                                        disabled={busyId === v._id}
                                                     >
-                                                        {busyId === v._id
-                                                            ? '...'
-                                                            : approved
-                                                                ? 'Unapprove'
-                                                                : 'Approve'}
-                                                    </button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    );
-                                })
-                            )}
-                        </tbody>
-                    </table>
-                </div>
+                                                        {u.isSuspended ? 'Suspended' : 'Active'}
+                                                    </span>
+                                                </td>
+                                                <td className="text-end">
+                                                    <div className="d-flex justify-content-end gap-2">
+                                                        <button
+                                                            className="btn btn-outline-primary btn-sm"
+                                                            onClick={() =>
+                                                                openInspect({
+                                                                    title: u.fullname,
+                                                                    subtitle: `${u.role.toUpperCase()} · ${u.email}`,
+                                                                    params:
+                                                                        u.role === 'host'
+                                                                            ? { hostId: u._id }
+                                                                            : { renterId: u._id },
+                                                                    fileLabel: `${rolePrefix}-${userSlug}-${shortId}`,
+                                                                })
+                                                            }
+                                                        >
+                                                            Inspect
+                                                        </button>
+                                                        {u.role !== 'admin' && (
+                                                            <button
+                                                                className={`btn btn-sm ${u.isSuspended
+                                                                        ? 'btn-outline-success'
+                                                                        : 'btn-outline-danger'
+                                                                    }`}
+                                                                onClick={() => handleToggleSuspend(u._id)}
+                                                                disabled={busyId === u._id}
+                                                            >
+                                                                {busyId === u._id
+                                                                    ? '...'
+                                                                    : u.isSuspended
+                                                                        ? 'Reactivate'
+                                                                        : 'Suspend'}
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                    <PaginationBar
+                        page={page}
+                        totalPages={totalPages}
+                        totalItems={filteredUsers.length}
+                        pageSize={pageSize}
+                        onPageChange={setPage}
+                        onPageSizeChange={setPageSize}
+                    />
+                </>
+            ) : tab === 'venues' ? (
+                <>
+                    <div
+                        className="table-responsive shadow-sm rounded border"
+                        style={{ maxHeight: '460px', overflowY: 'auto' }}
+                    >
+                        <table className="table table-hover align-middle mb-0 bg-white">
+                            <thead className="table-light sticky-top">
+                                <tr>
+                                    <th>Title</th>
+                                    <th>Host</th>
+                                    <th>Location</th>
+                                    <th>Approval</th>
+                                    <th className="text-end">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {paginatedVenues.length === 0 ? (
+                                    <tr>
+                                        <td colSpan="5" className="text-center text-muted py-3">
+                                            No matching venues found.
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    paginatedVenues.map((v) => {
+                                        const approved = isVenueApproved(v);
+                                        const venueSlug = slugifyName(v.title) || 'Venue';
+                                        const shortId = String(v._id).slice(-4);
+                                        return (
+                                            <tr key={v._id}>
+                                                <td className="fw-semibold">{v.title}</td>
+                                                <td className="small">
+                                                    {v.hostId?.fullname || 'Host'}
+                                                </td>
+                                                <td className="small">{v.location}</td>
+                                                <td>
+                                                    <span
+                                                        className={`badge bg-${approved ? 'success' : 'warning text-dark'
+                                                            }`}
+                                                    >
+                                                        {approved ? 'Approved' : 'Pending'}
+                                                    </span>
+                                                </td>
+                                                <td className="text-end">
+                                                    <div className="d-flex justify-content-end gap-2">
+                                                        <button
+                                                            className="btn btn-outline-primary btn-sm"
+                                                            onClick={() =>
+                                                                openInspect({
+                                                                    title: v.title,
+                                                                    subtitle: `Host: ${v.hostId?.fullname || 'N/A'} · ${v.location}`,
+                                                                    params: { venueId: v._id },
+                                                                    fileLabel: `Venue-${venueSlug}-${shortId}`,
+                                                                })
+                                                            }
+                                                        >
+                                                            Inspect
+                                                        </button>
+                                                        <button
+                                                            className={`btn btn-sm ${approved
+                                                                    ? 'btn-outline-warning'
+                                                                    : 'btn-outline-success'
+                                                                }`}
+                                                            onClick={() => handleToggleApprove(v._id)}
+                                                            disabled={busyId === v._id}
+                                                        >
+                                                            {busyId === v._id
+                                                                ? '...'
+                                                                : approved
+                                                                    ? 'Unapprove'
+                                                                    : 'Approve'}
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                    <PaginationBar
+                        page={page}
+                        totalPages={totalPages}
+                        totalItems={filteredVenues.length}
+                        pageSize={pageSize}
+                        onPageChange={setPage}
+                        onPageSizeChange={setPageSize}
+                    />
+                </>
             ) : (
                 <>
                     <form onSubmit={handleFilterTransactions} className="row g-2 mb-3">
@@ -543,9 +829,12 @@ const AdminDashboard = () => {
                         </div>
                     </form>
 
-                    <div className="table-responsive shadow-sm rounded border">
+                    <div
+                        className="table-responsive shadow-sm rounded border"
+                        style={{ maxHeight: '460px', overflowY: 'auto' }}
+                    >
                         <table className="table table-hover align-middle mb-0 bg-white">
-                            <thead className="table-light">
+                            <thead className="table-light sticky-top">
                                 <tr>
                                     <th>Receipt</th>
                                     <th>Booking Ref</th>
@@ -556,14 +845,14 @@ const AdminDashboard = () => {
                                 </tr>
                             </thead>
                             <tbody>
-                                {filteredTransactions.length === 0 ? (
+                                {paginatedTransactions.length === 0 ? (
                                     <tr>
                                         <td colSpan="6" className="text-center text-muted py-3">
                                             No matching transactions found.
                                         </td>
                                     </tr>
                                 ) : (
-                                    filteredTransactions.map((t) => (
+                                    paginatedTransactions.map((t) => (
                                         <tr key={t._id}>
                                             <td className="small fw-semibold">
                                                 {t.mpesaReceiptNumber || '—'}
@@ -586,7 +875,7 @@ const AdminDashboard = () => {
                                                 </span>
                                             </td>
                                             <td className="small">
-                                                {new Date(t.createdAt).toLocaleString()}
+                                                {formatDateTimeDDMMYYYY(t.createdAt)}
                                             </td>
                                         </tr>
                                     ))
@@ -594,6 +883,14 @@ const AdminDashboard = () => {
                             </tbody>
                         </table>
                     </div>
+                    <PaginationBar
+                        page={page}
+                        totalPages={totalPages}
+                        totalItems={filteredTransactions.length}
+                        pageSize={pageSize}
+                        onPageChange={setPage}
+                        onPageSizeChange={setPageSize}
+                    />
                 </>
             )}
 
@@ -629,67 +926,112 @@ const AdminDashboard = () => {
                                         No bookings found for this record.
                                     </div>
                                 ) : (
-                                    <div className="table-responsive">
-                                        <table className="table table-sm table-hover align-middle mb-0">
-                                            <thead className="table-light">
-                                                <tr>
-                                                    <th>Ref</th>
-                                                    <th>Venue</th>
-                                                    <th>Renter</th>
-                                                    <th>Date</th>
-                                                    <th>Paid</th>
-                                                    <th>Status</th>
-                                                    <th className="text-end">Receipt</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {inspectBookings.map((b) => (
-                                                    <tr key={b._id}>
-                                                        <td className="small fw-semibold">
-                                                            {b.referenceCode}
-                                                        </td>
-                                                        <td className="small">
-                                                            {b.venueId?.title || 'Venue'}
-                                                        </td>
-                                                        <td className="small">
-                                                            {b.renterId?.fullname || 'Renter'}
-                                                        </td>
-                                                        <td className="small">
-                                                            {new Date(
-                                                                b.bookingDate
-                                                            ).toLocaleDateString()}
-                                                        </td>
-                                                        <td className="small">
-                                                            KES {b.amountPaid || 0}
-                                                        </td>
-                                                        <td>
-                                                            <span
-                                                                className={`badge bg-${bookingBadge(
-                                                                    b.status
-                                                                )}`}
-                                                            >
-                                                                {b.status.replace('_', ' ')}
-                                                            </span>
-                                                        </td>
-                                                        <td className="text-end">
-                                                            <button
-                                                                className="btn btn-outline-primary btn-sm py-0 px-2"
-                                                                onClick={() => handleReceipt(b)}
-                                                                disabled={downloadingId === b._id}
-                                                            >
-                                                                {downloadingId === b._id
-                                                                    ? '...'
-                                                                    : 'PDF'}
-                                                            </button>
-                                                        </td>
+                                    <>
+                                        <div
+                                            className="table-responsive"
+                                            style={{ maxHeight: '340px', overflowY: 'auto' }}
+                                        >
+                                            <table className="table table-sm table-hover align-middle mb-0">
+                                                <thead className="table-light sticky-top">
+                                                    <tr>
+                                                        <th>Ref</th>
+                                                        <th>Venue</th>
+                                                        <th>Renter</th>
+                                                        <th>Date</th>
+                                                        <th>Paid</th>
+                                                        <th>Status</th>
+                                                        <th className="text-end">Receipt</th>
                                                     </tr>
-                                                ))}
-                                            </tbody>
-                                        </table>
-                                    </div>
+                                                </thead>
+                                                <tbody>
+                                                    {paginatedInspectBookings.map((b) => (
+                                                        <tr key={b._id}>
+                                                            <td className="small fw-semibold">
+                                                                {b.referenceCode}
+                                                            </td>
+                                                            <td className="small">
+                                                                {b.venueId?.title || 'Venue'}
+                                                            </td>
+                                                            <td className="small">
+                                                                {b.renterId?.fullname || 'Renter'}
+                                                            </td>
+                                                            <td className="small">
+                                                                {formatDateDDMMYYYY(b.bookingDate)}
+                                                            </td>
+                                                            <td className="small">
+                                                                KES {b.amountPaid || 0}
+                                                            </td>
+                                                            <td>
+                                                                <span
+                                                                    className={`badge bg-${bookingBadge(
+                                                                        b.status
+                                                                    )}`}
+                                                                >
+                                                                    {b.status.replace('_', ' ')}
+                                                                </span>
+                                                            </td>
+                                                            <td className="text-end">
+                                                                <div className="d-flex justify-content-end gap-1">
+                                                                    <button
+                                                                        className="btn btn-outline-primary btn-sm py-0 px-2"
+                                                                        onClick={() => handleReceipt(b)}
+                                                                        disabled={
+                                                                            downloadingId === b._id
+                                                                        }
+                                                                    >
+                                                                        {downloadingId === b._id
+                                                                            ? '...'
+                                                                            : 'PDF'}
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="btn btn-outline-secondary btn-sm py-0 px-2"
+                                                                        onClick={() =>
+                                                                            handleEmailReceipt(b)
+                                                                        }
+                                                                        disabled={emailingId === b._id}
+                                                                    >
+                                                                        {emailingId === b._id
+                                                                            ? '...'
+                                                                            : 'Email'}
+                                                                    </button>
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                        <PaginationBar
+                                            page={inspectPage}
+                                            totalPages={inspectTotalPages}
+                                            totalItems={inspectBookings.length}
+                                            pageSize={inspectPageSize}
+                                            onPageChange={setInspectPage}
+                                            onPageSizeChange={(size) => {
+                                                setInspectPageSize(size);
+                                                setInspectPage(1);
+                                            }}
+                                        />
+                                    </>
                                 )}
                             </div>
                             <div className="modal-footer">
+                                <button
+                                    type="button"
+                                    className="btn btn-outline-success btn-sm"
+                                    onClick={() =>
+                                        downloadCsvFallback(
+                                            mapInspectBookingsToCsvRows(inspectBookings),
+                                            `SpaceShare-${inspect.fileLabel}-${toLocalDateKey(
+                                                new Date()
+                                            )}.csv`
+                                        )
+                                    }
+                                    disabled={inspectBookings.length === 0}
+                                >
+                                    Export CSV
+                                </button>
                                 <button
                                     className="btn btn-success btn-sm"
                                     onClick={handleInspectExport}

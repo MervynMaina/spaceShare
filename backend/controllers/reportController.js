@@ -3,6 +3,7 @@ import ExcelJS from 'exceljs';
 import Booking from '../models/Booking.js';
 import User from '../models/User.js';
 import Venue from '../models/Venue.js';
+import { generateReceiptPdfBuffer, sendBookingEmail } from '../utils/mailer.js';
 
 const getId = (val) => (typeof val === 'object' ? val?._id?.toString() : val?.toString());
 
@@ -105,6 +106,64 @@ export const downloadBookingReceipt = async (req, res, next) => {
             });
 
         doc.end();
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const emailBookingReceipt = async (req, res, next) => {
+    try {
+        const booking = await Booking.findById(req.params.id)
+            .populate('venueId', 'title location category')
+            .populate('renterId', 'fullname email phone')
+            .populate('hostId', 'fullname email phone');
+
+        if (!booking) {
+            res.status(404);
+            throw new Error('Booking not found');
+        }
+
+        const userId = req.user._id.toString();
+        const isRenter = getId(booking.renterId) === userId;
+        const isHost = getId(booking.hostId) === userId;
+        const isAdmin = req.user.role === 'admin';
+
+        if (!isRenter && !isHost && !isAdmin) {
+            res.status(403);
+            throw new Error('Not authorized to email this receipt');
+        }
+
+        const targetEmail = req.body?.email || booking.renterId?.email || req.user.email;
+        if (!targetEmail) {
+            res.status(400);
+            throw new Error('No recipient email available');
+        }
+
+        const pdfBuffer = await generateReceiptPdfBuffer(booking);
+        const result = await sendBookingEmail({
+            bookingId: booking._id,
+            event: 'receipt',
+            to: targetEmail,
+            recipientName: booking.renterId?.fullname || req.user.fullname,
+            force: true,
+            attachments: [
+                {
+                    filename: `SpaceShare-Receipt-${booking.referenceCode}.pdf`,
+                    content: pdfBuffer,
+                    contentType: 'application/pdf',
+                },
+            ],
+        });
+
+        if (!result.sent) {
+            res.status(503);
+            throw new Error(result.error || result.reason || 'Could not send receipt email');
+        }
+
+        res.status(200).json({
+            success: true,
+            message: `Receipt emailed to ${targetEmail}`,
+        });
     } catch (error) {
         next(error);
     }

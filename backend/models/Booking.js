@@ -58,7 +58,7 @@ const bookingSchema = new mongoose.Schema(
         cancellationReason: { type: String, trim: true, default: '' },
         emailLogs: [
             {
-                event: { type: String, enum: ['confirmation', 'cancellation', 'reminder'] },
+                event: { type: String, enum: ['confirmation', 'cancellation', 'reminder', 'receipt'] },
                 status: { type: String, enum: ['sent', 'failed'], required: true },
                 errorMessage: { type: String, default: '' },
                 sentAt: { type: Date, default: Date.now },

@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { downloadFile } from '../utils/download';
+import { downloadCsvFallback, downloadFile } from '../utils/download';
 
 const getId = (val) => (typeof val === 'object' ? val?._id : val);
 const isVenueApproved = (v) =>
@@ -16,13 +16,44 @@ const slugifyName = (val = '') =>
         .replace(/[\s_-]+/g, '_')
         .slice(0, 40);
 
+const formatDateDDMMYYYY = (value) => {
+    if (!value) return '';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-GB');
+};
+
+const toLocalDateKey = (value) => {
+    if (!value) return '';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+};
+
+const mapBookingsToCsvRows = (items) =>
+    items.map((b) => ({
+        Reference: b.referenceCode || '',
+        Venue: b.venueId?.title || 'Venue',
+        Renter: b.renterId?.fullname || 'Renter',
+        Date: formatDateDDMMYYYY(b.bookingDate),
+        AmountPaid_KES: Number(b.amountPaid || 0),
+        Status: b.status || '',
+    }));
+
 const HostDashboard = () => {
     const { user } = useAuth();
     const [bookings, setBookings] = useState([]);
     const [venues, setVenues] = useState([]);
     const [msg, setMsg] = useState('');
+    const [exportRange, setExportRange] = useState({ startDate: '', endDate: '' });
     const [exporting, setExporting] = useState(false);
     const [downloadingId, setDownloadingId] = useState(null);
+    const [emailingId, setEmailingId] = useState(null);
+    const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(5);
     const [newVenue, setNewVenue] = useState({
         title: '',
         category: 'Conference Hall',
@@ -45,7 +76,6 @@ const HostDashboard = () => {
             ]);
 
             const allVenues = vRes.data.venues || vRes.data || [];
-            // Always strictly scope /host to listings owned by the current user
             const ownedVenues = allVenues.filter(
                 (v) => String(getId(v.hostId)) === String(user?._id)
             );
@@ -69,6 +99,31 @@ const HostDashboard = () => {
     useEffect(() => {
         if (user?._id) loadData();
     }, [user?._id]);
+
+    const filteredBookings = useMemo(() => {
+        return bookings.filter((b) => {
+            const key = toLocalDateKey(b.bookingDate);
+            if (!key) return true;
+            if (exportRange.startDate && key < exportRange.startDate) return false;
+            if (exportRange.endDate && key > exportRange.endDate) return false;
+            return true;
+        });
+    }, [bookings, exportRange.startDate, exportRange.endDate]);
+
+    const totalPages = Math.max(1, Math.ceil(filteredBookings.length / pageSize));
+
+    useEffect(() => {
+        setPage(1);
+    }, [exportRange.startDate, exportRange.endDate, pageSize]);
+
+    useEffect(() => {
+        if (page > totalPages) setPage(totalPages);
+    }, [page, totalPages]);
+
+    const paginatedBookings = useMemo(() => {
+        const start = (page - 1) * pageSize;
+        return filteredBookings.slice(start, start + pageSize);
+    }, [filteredBookings, page, pageSize]);
 
     const handleCreateVenue = async (e) => {
         e.preventDefault();
@@ -106,19 +161,49 @@ const HostDashboard = () => {
         }
     };
 
+    const buildHostExportName = (ext) => {
+        const hostSlug = slugifyName(user?.fullname) || 'Host';
+        const suffix = user?._id ? `-${String(user._id).slice(-4)}` : '';
+        const rangePart =
+            exportRange.startDate || exportRange.endDate
+                ? `_${exportRange.startDate || 'start'}_to_${exportRange.endDate || 'end'}`
+                : '';
+        const today = toLocalDateKey(new Date());
+        return `SpaceShare-My_Listings-${hostSlug}${suffix}${rangePart}-${today}.${ext}`;
+    };
+
+    const handleExportCsv = () => {
+        if (filteredBookings.length === 0) return;
+        downloadCsvFallback(mapBookingsToCsvRows(filteredBookings), buildHostExportName('csv'));
+        setMsg('Exported bookings CSV.');
+    };
+
     const handleExportExcel = async () => {
+        if (
+            exportRange.startDate &&
+            exportRange.endDate &&
+            exportRange.startDate > exportRange.endDate
+        ) {
+            setMsg('Start date cannot be after end date.');
+            return;
+        }
+
         setExporting(true);
         try {
-            const hostSlug = slugifyName(user?.fullname) || 'Host';
-            const suffix = user?._id ? `-${String(user._id).slice(-4)}` : '';
-            const today = new Date().toISOString().split('T')[0];
+            const params = { scope: 'mine', label: user?.fullname };
+            if (exportRange.startDate) params.startDate = exportRange.startDate;
+            if (exportRange.endDate) params.endDate = exportRange.endDate;
+
             await downloadFile(
                 '/reports/bookings/export',
-                `SpaceShare-My_Listings-${hostSlug}${suffix}-${today}.xlsx`,
-                { scope: 'mine', label: user?.fullname }
+                buildHostExportName('xlsx'),
+                params
             );
         } catch (err) {
-            setMsg(err.response?.data?.message || 'Could not export bookings report');
+            downloadCsvFallback(mapBookingsToCsvRows(filteredBookings), buildHostExportName('csv'));
+            setMsg(
+                `${err.response?.data?.message || 'Excel export unavailable'} — downloaded CSV fallback instead.`
+            );
         } finally {
             setExporting(false);
         }
@@ -138,9 +223,28 @@ const HostDashboard = () => {
         }
     };
 
+    const handleEmailReceipt = async (booking) => {
+        setEmailingId(booking._id);
+        try {
+            const targetEmail = booking.renterId?.email || user?.email;
+            const { data } = await api.post(`/reports/bookings/${booking._id}/receipt/email`, {
+                email: targetEmail,
+            });
+            setMsg(data.message || `Receipt emailed for ${booking.referenceCode}.`);
+        } catch (err) {
+            setMsg(err.response?.data?.message || 'Could not email receipt');
+        } finally {
+            setEmailingId(null);
+        }
+    };
+
     const totalEarnings = bookings
         .filter((b) => b.status === 'confirmed')
         .reduce((sum, b) => sum + Number(b.amountPaid || 0), 0);
+
+    const hasRange = Boolean(exportRange.startDate || exportRange.endDate);
+    const showingStart = filteredBookings.length === 0 ? 0 : (page - 1) * pageSize + 1;
+    const showingEnd = Math.min(filteredBookings.length, page * pageSize);
 
     return (
         <div className="container py-4">
@@ -332,9 +436,12 @@ const HostDashboard = () => {
             {/* My Listings */}
             <div className="mt-4">
                 <h5 className="fw-bold mb-3">My Listings ({venues.length})</h5>
-                <div className="table-responsive shadow-sm rounded border">
+                <div
+                    className="table-responsive shadow-sm rounded border"
+                    style={{ maxHeight: '320px', overflowY: 'auto' }}
+                >
                     <table className="table table-hover align-middle mb-0 bg-white">
-                        <thead className="table-light">
+                        <thead className="table-light sticky-top">
                             <tr>
                                 <th>Title</th>
                                 <th>Category</th>
@@ -365,8 +472,8 @@ const HostDashboard = () => {
                                             <td>
                                                 <span
                                                     className={`badge bg-${approved
-                                                        ? 'success'
-                                                        : 'warning text-dark'
+                                                            ? 'success'
+                                                            : 'warning text-dark'
                                                         }`}
                                                 >
                                                     {approved ? 'Approved' : 'Pending'}
@@ -391,19 +498,73 @@ const HostDashboard = () => {
 
             {/* Incoming Bookings */}
             <div className="mt-4">
-                <div className="d-flex justify-content-between align-items-center mb-3">
-                    <h5 className="fw-bold mb-0">Bookings on My Listings ({bookings.length})</h5>
-                    <button
-                        className="btn btn-success btn-sm"
-                        onClick={handleExportExcel}
-                        disabled={exporting || bookings.length === 0}
-                    >
-                        {exporting ? 'Exporting...' : 'Export Excel'}
-                    </button>
+                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div>
+                        <h5 className="fw-bold mb-0">
+                            Bookings on My Listings ({filteredBookings.length}
+                            {hasRange ? ` of ${bookings.length}` : ''})
+                        </h5>
+                        {hasRange && (
+                            <div className="small text-muted">
+                                Range: {formatDateDDMMYYYY(exportRange.startDate) || 'start'} –{' '}
+                                {formatDateDDMMYYYY(exportRange.endDate) || 'end'}
+                            </div>
+                        )}
+                    </div>
+                    <div className="d-flex flex-wrap align-items-center gap-2">
+                        <input
+                            type="date"
+                            className="form-control form-control-sm"
+                            style={{ width: 'auto' }}
+                            aria-label="Export start date"
+                            value={exportRange.startDate}
+                            onChange={(e) =>
+                                setExportRange((prev) => ({ ...prev, startDate: e.target.value }))
+                            }
+                        />
+                        <input
+                            type="date"
+                            className="form-control form-control-sm"
+                            style={{ width: 'auto' }}
+                            aria-label="Export end date"
+                            value={exportRange.endDate}
+                            onChange={(e) =>
+                                setExportRange((prev) => ({ ...prev, endDate: e.target.value }))
+                            }
+                        />
+                        {hasRange && (
+                            <button
+                                type="button"
+                                className="btn btn-outline-secondary btn-sm"
+                                onClick={() => setExportRange({ startDate: '', endDate: '' })}
+                            >
+                                Clear
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            className="btn btn-outline-success btn-sm"
+                            onClick={handleExportCsv}
+                            disabled={filteredBookings.length === 0}
+                        >
+                            Export CSV
+                        </button>
+                        <button
+                            className="btn btn-success btn-sm"
+                            onClick={handleExportExcel}
+                            disabled={exporting || filteredBookings.length === 0}
+                        >
+                            {exporting ? 'Exporting...' : 'Export Excel'}
+                        </button>
+                    </div>
                 </div>
-                <div className="table-responsive shadow-sm rounded border">
+
+                <div
+                    className="table-responsive shadow-sm rounded border"
+                    style={{ maxHeight: '420px', overflowY: 'auto' }}
+                >
                     <table className="table table-hover align-middle mb-0 bg-white">
-                        <thead className="table-light">
+                        <thead className="table-light sticky-top">
                             <tr>
                                 <th>Ref</th>
                                 <th>Venue</th>
@@ -415,39 +576,105 @@ const HostDashboard = () => {
                             </tr>
                         </thead>
                         <tbody>
-                            {bookings.length === 0 ? (
+                            {paginatedBookings.length === 0 ? (
                                 <tr>
                                     <td colSpan="7" className="text-center text-muted py-3">
-                                        No bookings on your listings yet.
+                                        {hasRange
+                                            ? 'No bookings in the selected date range.'
+                                            : 'No bookings on your listings yet.'}
                                     </td>
                                 </tr>
                             ) : (
-                                bookings.map((b) => (
+                                paginatedBookings.map((b) => (
                                     <tr key={b._id}>
                                         <td className="small fw-semibold">{b.referenceCode}</td>
                                         <td>{b.venueId?.title || 'Venue'}</td>
                                         <td className="small">{b.renterId?.fullname || 'Renter'}</td>
                                         <td className="small">
-                                            {new Date(b.bookingDate).toLocaleDateString()}
+                                            {formatDateDDMMYYYY(b.bookingDate)}
                                         </td>
                                         <td className="small">KES {b.amountPaid || 0}</td>
                                         <td>
                                             <span className="badge bg-secondary">{b.status}</span>
                                         </td>
                                         <td className="text-end">
-                                            <button
-                                                className="btn btn-outline-primary btn-sm"
-                                                onClick={() => handleReceipt(b)}
-                                                disabled={downloadingId === b._id}
-                                            >
-                                                {downloadingId === b._id ? 'PDF...' : 'Receipt PDF'}
-                                            </button>
+                                            <div className="d-flex justify-content-end flex-wrap gap-2">
+                                                <button
+                                                    className="btn btn-outline-primary btn-sm"
+                                                    onClick={() => handleReceipt(b)}
+                                                    disabled={downloadingId === b._id}
+                                                >
+                                                    {downloadingId === b._id
+                                                        ? 'PDF...'
+                                                        : 'Receipt PDF'}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-outline-secondary btn-sm"
+                                                    onClick={() => handleEmailReceipt(b)}
+                                                    disabled={emailingId === b._id}
+                                                >
+                                                    {emailingId === b._id
+                                                        ? 'Sending...'
+                                                        : 'Email Receipt'}
+                                                </button>
+                                            </div>
                                         </td>
                                     </tr>
                                 ))
                             )}
                         </tbody>
                     </table>
+                </div>
+
+                {/* Pagination Bar */}
+                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2 small text-muted">
+                    <div className="d-flex align-items-center gap-2">
+                        <span>
+                            Showing {showingStart}–{showingEnd} of {filteredBookings.length}
+                        </span>
+                        <select
+                            className="form-select form-select-sm"
+                            style={{ width: 'auto' }}
+                            aria-label="Rows per page"
+                            value={pageSize}
+                            onChange={(e) => setPageSize(Number(e.target.value))}
+                        >
+                            <option value={5}>5 / page</option>
+                            <option value={10}>10 / page</option>
+                            <option value={25}>25 / page</option>
+                        </select>
+                    </div>
+
+                    <div className="d-flex align-items-center gap-1">
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-sm"
+                            disabled={page <= 1}
+                            onClick={() => setPage((p) => Math.max(1, p - 1))}
+                        >
+                            Prev
+                        </button>
+                        {Array.from({ length: totalPages }, (_, i) => i + 1).map((num) => (
+                            <button
+                                key={num}
+                                type="button"
+                                className={`btn btn-sm ${num === page ? 'btn-dark' : 'btn-outline-secondary'
+                                    }`}
+                                onClick={() => setPage(num)}
+                            >
+                                {num}
+                            </button>
+                        ))}
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-sm"
+                            disabled={page >= totalPages}
+                            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                        >
+                            Next
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
