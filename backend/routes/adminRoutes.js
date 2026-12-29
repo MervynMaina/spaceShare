@@ -6,6 +6,7 @@ import {
     toggleUserSuspension,
     getAllVenuesAdmin,
     toggleVenueApproval,
+    getBookingsAdmin,
     getAllTransactions,
 } from '../controllers/adminController.js';
 
@@ -19,6 +20,7 @@ router.get('/users', getAllUsers);
 router.patch('/users/:id/suspend', toggleUserSuspension);
 router.get('/venues', getAllVenuesAdmin);
 router.patch('/venues/:id/approve', toggleVenueApproval);
+router.get('/bookings', getBookingsAdmin);
 router.get('/transactions', getAllTransactions);
 
 export default router;

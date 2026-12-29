@@ -5,6 +5,16 @@ import { useAuth } from '../context/AuthContext';
 import { downloadFile } from '../utils/download';
 
 const getId = (val) => (typeof val === 'object' ? val?._id : val);
+const isVenueApproved = (v) =>
+    v.approvalStatus ? v.approvalStatus === 'approved' : Boolean(v.isApproved);
+
+const slugifyName = (val = '') =>
+    String(val)
+        .normalize('NFKD')
+        .replace(/[^\w\s-]/g, '')
+        .trim()
+        .replace(/[\s_-]+/g, '_')
+        .slice(0, 40);
 
 const HostDashboard = () => {
     const { user } = useAuth();
@@ -12,6 +22,7 @@ const HostDashboard = () => {
     const [venues, setVenues] = useState([]);
     const [msg, setMsg] = useState('');
     const [exporting, setExporting] = useState(false);
+    const [downloadingId, setDownloadingId] = useState(null);
     const [newVenue, setNewVenue] = useState({
         title: '',
         category: 'Conference Hall',
@@ -34,24 +45,19 @@ const HostDashboard = () => {
             ]);
 
             const allVenues = vRes.data.venues || vRes.data || [];
-            const ownedVenues =
-                user?.role === 'admin'
-                    ? allVenues
-                    : allVenues.filter(
-                        (v) => String(getId(v.hostId)) === String(user?._id)
-                    );
+            // Always strictly scope /host to listings owned by the current user
+            const ownedVenues = allVenues.filter(
+                (v) => String(getId(v.hostId)) === String(user?._id)
+            );
             const ownedVenueIds = new Set(ownedVenues.map((v) => String(v._id)));
 
             const allBookings = bRes.data.bookings || [];
-            const incomingBookings =
-                user?.role === 'admin'
-                    ? allBookings
-                    : allBookings.filter((b) => {
-                        const bHostId = getId(b.hostId) || getId(b.venueId?.hostId);
-                        const bVenueId = getId(b.venueId);
-                        if (bHostId) return String(bHostId) === String(user?._id);
-                        return ownedVenueIds.has(String(bVenueId));
-                    });
+            const incomingBookings = allBookings.filter((b) => {
+                const bHostId = getId(b.hostId) || getId(b.venueId?.hostId);
+                const bVenueId = getId(b.venueId);
+                if (bHostId) return String(bHostId) === String(user?._id);
+                return ownedVenueIds.has(String(bVenueId));
+            });
 
             setVenues(ownedVenues);
             setBookings(incomingBookings);
@@ -62,7 +68,7 @@ const HostDashboard = () => {
 
     useEffect(() => {
         if (user?._id) loadData();
-    }, [user?._id, user?.role]);
+    }, [user?._id]);
 
     const handleCreateVenue = async (e) => {
         e.preventDefault();
@@ -103,11 +109,32 @@ const HostDashboard = () => {
     const handleExportExcel = async () => {
         setExporting(true);
         try {
-            await downloadFile('/reports/bookings/export', 'SpaceShare-Host-Bookings.xlsx');
+            const hostSlug = slugifyName(user?.fullname) || 'Host';
+            const suffix = user?._id ? `-${String(user._id).slice(-4)}` : '';
+            const today = new Date().toISOString().split('T')[0];
+            await downloadFile(
+                '/reports/bookings/export',
+                `SpaceShare-My_Listings-${hostSlug}${suffix}-${today}.xlsx`,
+                { scope: 'mine', label: user?.fullname }
+            );
         } catch (err) {
             setMsg(err.response?.data?.message || 'Could not export bookings report');
         } finally {
             setExporting(false);
+        }
+    };
+
+    const handleReceipt = async (booking) => {
+        setDownloadingId(booking._id);
+        try {
+            await downloadFile(
+                `/reports/bookings/${booking._id}/receipt`,
+                `SpaceShare-Receipt-${booking.referenceCode}.pdf`
+            );
+        } catch (err) {
+            setMsg(err.response?.data?.message || 'Could not download receipt PDF');
+        } finally {
+            setDownloadingId(null);
         }
     };
 
@@ -325,32 +352,37 @@ const HostDashboard = () => {
                                     </td>
                                 </tr>
                             ) : (
-                                venues.map((v) => (
-                                    <tr key={v._id}>
-                                        <td className="fw-semibold">{v.title}</td>
-                                        <td className="small">{v.category}</td>
-                                        <td className="small">{v.location}</td>
-                                        <td className="small">
-                                            KES {Number(v.hourlyRate || 0).toLocaleString()}
-                                        </td>
-                                        <td>
-                                            <span
-                                                className={`badge bg-${v.isApproved ? 'success' : 'warning text-dark'
-                                                    }`}
-                                            >
-                                                {v.isApproved ? 'Approved' : 'Pending'}
-                                            </span>
-                                        </td>
-                                        <td className="text-end">
-                                            <Link
-                                                to={`/venues/${v._id}`}
-                                                className="btn btn-outline-secondary btn-sm"
-                                            >
-                                                Open
-                                            </Link>
-                                        </td>
-                                    </tr>
-                                ))
+                                venues.map((v) => {
+                                    const approved = isVenueApproved(v);
+                                    return (
+                                        <tr key={v._id}>
+                                            <td className="fw-semibold">{v.title}</td>
+                                            <td className="small">{v.category}</td>
+                                            <td className="small">{v.location}</td>
+                                            <td className="small">
+                                                KES {Number(v.hourlyRate || 0).toLocaleString()}
+                                            </td>
+                                            <td>
+                                                <span
+                                                    className={`badge bg-${approved
+                                                        ? 'success'
+                                                        : 'warning text-dark'
+                                                        }`}
+                                                >
+                                                    {approved ? 'Approved' : 'Pending'}
+                                                </span>
+                                            </td>
+                                            <td className="text-end">
+                                                <Link
+                                                    to={`/venues/${v._id}`}
+                                                    className="btn btn-outline-secondary btn-sm"
+                                                >
+                                                    Open
+                                                </Link>
+                                            </td>
+                                        </tr>
+                                    );
+                                })
                             )}
                         </tbody>
                     </table>
@@ -379,12 +411,13 @@ const HostDashboard = () => {
                                 <th>Date</th>
                                 <th>Paid</th>
                                 <th>Status</th>
+                                <th className="text-end">Receipt</th>
                             </tr>
                         </thead>
                         <tbody>
                             {bookings.length === 0 ? (
                                 <tr>
-                                    <td colSpan="6" className="text-center text-muted py-3">
+                                    <td colSpan="7" className="text-center text-muted py-3">
                                         No bookings on your listings yet.
                                     </td>
                                 </tr>
@@ -400,6 +433,15 @@ const HostDashboard = () => {
                                         <td className="small">KES {b.amountPaid || 0}</td>
                                         <td>
                                             <span className="badge bg-secondary">{b.status}</span>
+                                        </td>
+                                        <td className="text-end">
+                                            <button
+                                                className="btn btn-outline-primary btn-sm"
+                                                onClick={() => handleReceipt(b)}
+                                                disabled={downloadingId === b._id}
+                                            >
+                                                {downloadingId === b._id ? 'PDF...' : 'Receipt PDF'}
+                                            </button>
                                         </td>
                                     </tr>
                                 ))

@@ -1,8 +1,25 @@
 import PDFDocument from 'pdfkit';
 import ExcelJS from 'exceljs';
 import Booking from '../models/Booking.js';
+import User from '../models/User.js';
+import Venue from '../models/Venue.js';
 
 const getId = (val) => (typeof val === 'object' ? val?._id?.toString() : val?.toString());
+
+const slugifyName = (val = '') =>
+    String(val)
+        .normalize('NFKD')
+        .replace(/[^\w\s-]/g, '')
+        .trim()
+        .replace(/[\s_-]+/g, '_')
+        .slice(0, 40);
+
+const statusColor = (status) => {
+    if (status === 'confirmed') return '#15803d';
+    if (status === 'pending_payment') return '#b45309';
+    if (status === 'cancelled') return '#b91c1c';
+    return '#374151';
+};
 
 export const downloadBookingReceipt = async (req, res, next) => {
     try {
@@ -41,10 +58,11 @@ export const downloadBookingReceipt = async (req, res, next) => {
         doc.moveDown(1);
 
         // Receipt Meta
-        doc.fontSize(11).fillColor('#111827');
-        doc.text(`Reference Code: ${booking.referenceCode}`);
-        doc.text(`Status: ${booking.status.replace('_', ' ').toUpperCase()}`);
-        doc.text(`Issued On: ${new Date().toLocaleString()}`);
+        const statusLabel = booking.status.replace('_', ' ').toUpperCase();
+        doc.fontSize(11).fillColor('#111827').text(`Reference Code: ${booking.referenceCode}`);
+        doc.fillColor('#111827').text('Status: ', { continued: true });
+        doc.fillColor(statusColor(booking.status)).text(statusLabel);
+        doc.fillColor('#111827').text(`Issued On: ${new Date().toLocaleString()}`);
         doc.moveDown(1);
 
         // Venue Details
@@ -94,13 +112,33 @@ export const downloadBookingReceipt = async (req, res, next) => {
 
 export const exportBookingsExcel = async (req, res, next) => {
     try {
-        const { status, startDate, endDate } = req.query;
+        const { status, startDate, endDate, scope, hostId, venueId, renterId, label } = req.query;
         const filter = {};
+        let fileTag = 'Platform';
 
-        // Hosts only export bookings on their own venues; admins export all
-        if (req.user.role === 'host') {
+        if (req.user.role === 'host' || scope === 'mine') {
             filter.hostId = req.user._id;
+            const hostSlug = slugifyName(label || req.user.fullname) || 'Host';
+            fileTag = `My_Listings-${hostSlug}-${String(req.user._id).slice(-4)}`;
+        } else if (req.user.role === 'admin') {
+            if (venueId) {
+                filter.venueId = venueId;
+                const venue = await Venue.findById(venueId).select('title').lean();
+                const name = slugifyName(label || venue?.title) || 'Venue';
+                fileTag = `Venue-${name}-${String(venueId).slice(-4)}`;
+            } else if (hostId) {
+                filter.hostId = hostId;
+                const host = await User.findById(hostId).select('fullname').lean();
+                const name = slugifyName(label || host?.fullname) || 'Host';
+                fileTag = `Host-${name}-${String(hostId).slice(-4)}`;
+            } else if (renterId) {
+                filter.renterId = renterId;
+                const renter = await User.findById(renterId).select('fullname').lean();
+                const name = slugifyName(label || renter?.fullname) || 'Renter';
+                fileTag = `Renter-${name}-${String(renterId).slice(-4)}`;
+            }
         }
+
         if (status) filter.status = status;
         if (startDate || endDate) {
             filter.bookingDate = {};
@@ -184,7 +222,8 @@ export const exportBookingsExcel = async (req, res, next) => {
         sheet.getColumn('paid').numFmt = '#,##0';
         sheet.views = [{ state: 'frozen', ySplit: 1 }];
 
-        const filename = `SpaceShare-Bookings-${new Date().toISOString().split('T')[0]}.xlsx`;
+        const safeTag = String(fileTag).replace(/[^a-zA-Z0-9_-]/g, '');
+        const filename = `SpaceShare-${safeTag}-${new Date().toISOString().split('T')[0]}.xlsx`;
         res.setHeader(
             'Content-Type',
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

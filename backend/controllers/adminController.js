@@ -110,6 +110,31 @@ export const toggleVenueApproval = async (req, res, next) => {
     }
 };
 
+export const getBookingsAdmin = async (req, res, next) => {
+    try {
+        const { venueId, hostId, renterId, status, search } = req.query;
+        const filter = {};
+
+        if (venueId) filter.venueId = venueId;
+        if (hostId) filter.hostId = hostId;
+        if (renterId) filter.renterId = renterId;
+        if (status) filter.status = status;
+        if (search) {
+            filter.referenceCode = { $regex: search.trim(), $options: 'i' };
+        }
+
+        const bookings = await Booking.find(filter)
+            .populate('venueId', 'title location category')
+            .populate('renterId', 'fullname email')
+            .populate('hostId', 'fullname email')
+            .sort({ createdAt: -1 });
+
+        res.status(200).json({ success: true, bookings });
+    } catch (error) {
+        next(error);
+    }
+};
+
 export const getAllTransactions = async (req, res, next) => {
     try {
         const { status, startDate, endDate } = req.query;

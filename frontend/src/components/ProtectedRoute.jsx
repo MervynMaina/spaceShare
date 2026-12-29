@@ -1,72 +1,33 @@
-import { useEffect, useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import api from '../api/client';
+import Unauthorized from './Unauthorized';
 
 const ProtectedRoute = ({ children, allowedRoles }) => {
-    const { user, logout } = useAuth();
-    const location = useLocation();
-    const [state, setState] = useState({
-        verifying: true,
-        status: 'pending', // 'allowed' | 'unauthenticated' | 'forbidden'
-    });
+    const { user, loading } = useAuth();
 
-    const rolesKey = allowedRoles ? allowedRoles.join(',') : '';
-
-    useEffect(() => {
-        let active = true;
-
-        const verifySession = async () => {
-            const token = localStorage.getItem('token');
-            if (!user && !token) {
-                if (active) setState({ verifying: false, status: 'unauthenticated' });
-                return;
-            }
-
-            try {
-                const { data } = await api.get('/auth/me');
-                const liveUser = data.user || data;
-                if (!active) return;
-
-                if (liveUser?.isSuspended) {
-                    await logout();
-                    if (active) setState({ verifying: false, status: 'unauthenticated' });
-                    return;
-                }
-
-                const roles = rolesKey ? rolesKey.split(',') : null;
-                if (roles && !roles.includes(liveUser.role)) {
-                    setState({ verifying: false, status: 'forbidden' });
-                    return;
-                }
-
-                setState({ verifying: false, status: 'allowed' });
-            } catch (err) {
-                if (!active) return;
-                const is401 = err.response?.status === 401;
-                setState({
-                    verifying: false,
-                    status: is401 ? 'unauthenticated' : 'forbidden',
-                });
-            }
-        };
-
-        verifySession();
-        return () => {
-            active = false;
-        };
-    }, [user, rolesKey, logout]);
-
-    if (state.verifying) {
-        return <div className="container py-5 text-muted">Verifying session...</div>;
+    if (loading) {
+        return <div className="container py-5 text-muted">Checking session...</div>;
     }
 
-    if (state.status === 'unauthenticated') {
-        return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+    if (!user) {
+        return <Navigate to="/login" replace />;
     }
 
-    if (state.status === 'forbidden') {
-        return <Navigate to="/" replace />;
+    if (user.isSuspended) {
+        return (
+            <div className="container py-5">
+                <div className="alert alert-danger text-center shadow-sm">
+                    <h5 className="fw-bold mb-1">Account Suspended</h5>
+                    <p className="mb-0 small">
+                        Your account has been suspended. Please contact an administrator.
+                    </p>
+                </div>
+            </div>
+        );
+    }
+
+    if (allowedRoles && !allowedRoles.includes(user.role)) {
+        return <Unauthorized allowedRoles={allowedRoles} />;
     }
 
     return children;
