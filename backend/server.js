@@ -8,6 +8,7 @@ import venueRoutes from './routes/venueRoutes.js';
 import bookingRoutes from './routes/bookingRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
+import reportRoutes from './routes/reportRoutes.js';
 import { notFound, errorHandler } from './middleware/errorMiddleware.js';
 
 dotenv.config();
@@ -48,6 +49,7 @@ app.use('/api/v1/admin', adminRoutes);
 app.use('/api/v1/venues', venueRoutes);
 app.use('/api/v1/bookings', bookingRoutes);
 app.use('/api/v1/payments', paymentRoutes);
+app.use('/api/v1/reports', reportRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

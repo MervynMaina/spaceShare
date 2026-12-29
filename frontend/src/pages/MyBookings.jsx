@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { downloadFile } from '../utils/download';
 
 const statusBadge = (status) => {
     const map = {
@@ -20,6 +21,7 @@ const MyBookings = () => {
     const [loading, setLoading] = useState(true);
     const [message, setMessage] = useState('');
     const [phone, setPhone] = useState('2547');
+    const [downloadingId, setDownloadingId] = useState(null);
 
     const loadBookings = async () => {
         setLoading(true);
@@ -66,6 +68,20 @@ const MyBookings = () => {
             setMessage(data.message || 'STK Push sent. Check your phone.');
         } catch (err) {
             setMessage(err.response?.data?.message || 'Payment initiation failed');
+        }
+    };
+
+    const handleReceipt = async (booking) => {
+        setDownloadingId(booking._id);
+        try {
+            await downloadFile(
+                `/reports/bookings/${booking._id}/receipt`,
+                `SpaceShare-Receipt-${booking.referenceCode}.pdf`
+            );
+        } catch (err) {
+            setMessage(err.response?.data?.message || 'Could not download receipt PDF');
+        } finally {
+            setDownloadingId(null);
         }
     };
 
@@ -116,6 +132,13 @@ const MyBookings = () => {
                                     </td>
                                     <td className="text-end">
                                         <div className="d-flex justify-content-end gap-2">
+                                            <button
+                                                className="btn btn-outline-primary btn-sm"
+                                                onClick={() => handleReceipt(b)}
+                                                disabled={downloadingId === b._id}
+                                            >
+                                                {downloadingId === b._id ? 'PDF...' : 'Receipt PDF'}
+                                            </button>
                                             {b.status === 'pending_payment' && (
                                                 <button
                                                     className="btn btn-success btn-sm"

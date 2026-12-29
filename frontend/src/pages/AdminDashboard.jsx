@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
 import api from '../api/client';
+import { downloadFile } from '../utils/download';
+
+const isVenueApproved = (v) =>
+    v.approvalStatus ? v.approvalStatus === 'approved' : Boolean(v.isApproved);
 
 const AdminDashboard = () => {
     const [tab, setTab] = useState('users');
@@ -16,6 +20,7 @@ const AdminDashboard = () => {
     const [txFilter, setTxFilter] = useState({ status: '', startDate: '', endDate: '' });
     const [msg, setMsg] = useState('');
     const [loading, setLoading] = useState(true);
+    const [exporting, setExporting] = useState(false);
 
     const loadAdminData = async () => {
         setLoading(true);
@@ -75,13 +80,36 @@ const AdminDashboard = () => {
         }
     };
 
+    const handleExportExcel = async () => {
+        setExporting(true);
+        try {
+            const params = {};
+            if (txFilter.startDate) params.startDate = txFilter.startDate;
+            if (txFilter.endDate) params.endDate = txFilter.endDate;
+            await downloadFile('/reports/bookings/export', 'SpaceShare-Admin-Bookings.xlsx', params);
+        } catch (err) {
+            setMsg(err.response?.data?.message || 'Could not export bookings report');
+        } finally {
+            setExporting(false);
+        }
+    };
+
     return (
         <div className="container py-4">
             <div className="d-flex justify-content-between align-items-center mb-3">
                 <h3 className="fw-bold mb-0">Admin Dashboard</h3>
-                <button className="btn btn-outline-secondary btn-sm" onClick={loadAdminData}>
-                    Refresh
-                </button>
+                <div className="d-flex gap-2">
+                    <button
+                        className="btn btn-success btn-sm"
+                        onClick={handleExportExcel}
+                        disabled={exporting}
+                    >
+                        {exporting ? 'Exporting...' : 'Export Excel'}
+                    </button>
+                    <button className="btn btn-outline-secondary btn-sm" onClick={loadAdminData}>
+                        Refresh
+                    </button>
+                </div>
             </div>
 
             {msg && (
@@ -186,8 +214,7 @@ const AdminDashboard = () => {
                                     </td>
                                     <td>
                                         <span
-                                            className={`badge bg-${u.isSuspended ? 'danger' : 'success'
-                                                }`}
+                                            className={`badge bg-${u.isSuspended ? 'danger' : 'success'}`}
                                         >
                                             {u.isSuspended ? 'Suspended' : 'Active'}
                                         </span>
@@ -223,32 +250,35 @@ const AdminDashboard = () => {
                             </tr>
                         </thead>
                         <tbody>
-                            {venues.map((v) => (
-                                <tr key={v._id}>
-                                    <td className="fw-semibold">{v.title}</td>
-                                    <td className="small">{v.hostId?.fullname || 'Host'}</td>
-                                    <td className="small">{v.location}</td>
-                                    <td>
-                                        <span
-                                            className={`badge bg-${v.isApproved ? 'success' : 'warning text-dark'
-                                                }`}
-                                        >
-                                            {v.isApproved ? 'Approved' : 'Pending'}
-                                        </span>
-                                    </td>
-                                    <td className="text-end">
-                                        <button
-                                            className={`btn btn-sm ${v.isApproved
-                                                    ? 'btn-outline-warning'
-                                                    : 'btn-outline-success'
-                                                }`}
-                                            onClick={() => handleToggleApprove(v._id)}
-                                        >
-                                            {v.isApproved ? 'Unapprove' : 'Approve'}
-                                        </button>
-                                    </td>
-                                </tr>
-                            ))}
+                            {venues.map((v) => {
+                                const approved = isVenueApproved(v);
+                                return (
+                                    <tr key={v._id}>
+                                        <td className="fw-semibold">{v.title}</td>
+                                        <td className="small">{v.hostId?.fullname || 'Host'}</td>
+                                        <td className="small">{v.location}</td>
+                                        <td>
+                                            <span
+                                                className={`badge bg-${approved ? 'success' : 'warning text-dark'
+                                                    }`}
+                                            >
+                                                {approved ? 'Approved' : 'Pending'}
+                                            </span>
+                                        </td>
+                                        <td className="text-end">
+                                            <button
+                                                className={`btn btn-sm ${approved
+                                                        ? 'btn-outline-warning'
+                                                        : 'btn-outline-success'
+                                                    }`}
+                                                onClick={() => handleToggleApprove(v._id)}
+                                            >
+                                                {approved ? 'Unapprove' : 'Approve'}
+                                            </button>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
                         </tbody>
                     </table>
                 </div>

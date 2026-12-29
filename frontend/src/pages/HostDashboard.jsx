@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { downloadFile } from '../utils/download';
 
 const getId = (val) => (typeof val === 'object' ? val?._id : val);
 
@@ -10,6 +11,7 @@ const HostDashboard = () => {
     const [bookings, setBookings] = useState([]);
     const [venues, setVenues] = useState([]);
     const [msg, setMsg] = useState('');
+    const [exporting, setExporting] = useState(false);
     const [newVenue, setNewVenue] = useState({
         title: '',
         category: 'Conference Hall',
@@ -95,6 +97,17 @@ const HostDashboard = () => {
             loadData();
         } catch (err) {
             setMsg(err.response?.data?.message || 'Could not block date');
+        }
+    };
+
+    const handleExportExcel = async () => {
+        setExporting(true);
+        try {
+            await downloadFile('/reports/bookings/export', 'SpaceShare-Host-Bookings.xlsx');
+        } catch (err) {
+            setMsg(err.response?.data?.message || 'Could not export bookings report');
+        } finally {
+            setExporting(false);
         }
     };
 
@@ -346,7 +359,16 @@ const HostDashboard = () => {
 
             {/* Incoming Bookings */}
             <div className="mt-4">
-                <h5 className="fw-bold mb-3">Bookings on My Listings ({bookings.length})</h5>
+                <div className="d-flex justify-content-between align-items-center mb-3">
+                    <h5 className="fw-bold mb-0">Bookings on My Listings ({bookings.length})</h5>
+                    <button
+                        className="btn btn-success btn-sm"
+                        onClick={handleExportExcel}
+                        disabled={exporting || bookings.length === 0}
+                    >
+                        {exporting ? 'Exporting...' : 'Export Excel'}
+                    </button>
+                </div>
                 <div className="table-responsive shadow-sm rounded border">
                     <table className="table table-hover align-middle mb-0 bg-white">
                         <thead className="table-light">
