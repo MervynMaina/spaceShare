@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../api/client';
+import { useAuth } from '../context/AuthContext';
 
 const statusBadge = (status) => {
     const map = {
@@ -11,7 +12,10 @@ const statusBadge = (status) => {
     return map[status] || 'secondary';
 };
 
+const getId = (val) => (typeof val === 'object' ? val?._id : val);
+
 const MyBookings = () => {
+    const { user } = useAuth();
     const [bookings, setBookings] = useState([]);
     const [loading, setLoading] = useState(true);
     const [message, setMessage] = useState('');
@@ -21,7 +25,12 @@ const MyBookings = () => {
         setLoading(true);
         try {
             const { data } = await api.get('/bookings/mine');
-            setBookings(data.bookings || []);
+            const list = data.bookings || [];
+            const mine =
+                user?._id && list.some((b) => b.renterId)
+                    ? list.filter((b) => String(getId(b.renterId)) === String(user._id))
+                    : list;
+            setBookings(mine);
         } catch (err) {
             setMessage(err.response?.data?.message || 'Failed to load bookings');
         } finally {
@@ -31,7 +40,7 @@ const MyBookings = () => {
 
     useEffect(() => {
         loadBookings();
-    }, []);
+    }, [user?._id]);
 
     const handleCancel = async (id) => {
         const reason = window.prompt('Reason for cancellation:', 'Change of plans');
@@ -50,7 +59,7 @@ const MyBookings = () => {
         if (!inputPhone) return;
         setPhone(inputPhone);
         try {
-            const { data } = await api.post('/payments/initiate', {
+            const { data } = await api.post('/payments/stk-push', {
                 bookingId,
                 phoneNumber: inputPhone,
             });
@@ -66,9 +75,13 @@ const MyBookings = () => {
 
     const renderTable = (rows, label) => (
         <div className="mb-4">
-            <h5 className="fw-semibold mb-3">{label} ({rows.length})</h5>
+            <h5 className="fw-semibold mb-3">
+                {label} ({rows.length})
+            </h5>
             {rows.length === 0 ? (
-                <div className="alert alert-light border text-muted">No {label.toLowerCase()} yet.</div>
+                <div className="alert alert-light border text-muted">
+                    No {label.toLowerCase()} yet.
+                </div>
             ) : (
                 <div className="table-responsive shadow-sm rounded border">
                     <table className="table table-hover align-middle mb-0 bg-white">

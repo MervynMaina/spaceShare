@@ -117,7 +117,10 @@ export const createBooking = async (req, res, next) => {
             res.status(404);
             throw new Error('Venue not found');
         }
-
+        if (venue.hostId.toString() === req.user._id.toString()) {
+            res.status(403);
+            throw new Error('Hosts cannot book their own venue listings');
+        }
         if (venue.approvalStatus !== 'approved') {
             res.status(400);
             throw new Error('Venue is not approved for bookings yet');

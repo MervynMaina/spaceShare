@@ -1,13 +1,20 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import api from '../api/client';
 
 const AuthContext = createContext(null);
 
-export const AuthProvider = ({ children }) => {
-    const [user, setUser] = useState(() => {
+const readSavedUser = () => {
+    try {
         const saved = localStorage.getItem('user');
         return saved ? JSON.parse(saved) : null;
-    });
+    } catch {
+        localStorage.removeItem('user');
+        return null;
+    }
+};
+
+export const AuthProvider = ({ children }) => {
+    const [user, setUser] = useState(readSavedUser);
     const [loading, setLoading] = useState(false);
 
     useEffect(() => {
@@ -64,7 +71,7 @@ export const AuthProvider = ({ children }) => {
         }
     };
 
-    const logout = async () => {
+    const logout = useCallback(async () => {
         try {
             await api.post('/auth/logout');
         } catch {
@@ -73,7 +80,7 @@ export const AuthProvider = ({ children }) => {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         setUser(null);
-    };
+    }, []);
 
     return (
         <AuthContext.Provider value={{ user, loading, login, register, logout }}>

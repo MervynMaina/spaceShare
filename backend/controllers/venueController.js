@@ -292,7 +292,12 @@ export const moderateVenue = async (req, res, next) => {
             throw new Error('Venue not found');
         }
 
-        if (approvalStatus) venue.approvalStatus = approvalStatus;
+        if (approvalStatus) {
+            venue.approvalStatus = approvalStatus;
+            if ('isApproved' in venue) {
+                venue.isApproved = approvalStatus === 'approved';
+            }
+        }
         if (rejectionReason !== undefined) venue.rejectionReason = rejectionReason;
         if (isFeatured !== undefined) venue.isFeatured = Boolean(isFeatured);
 

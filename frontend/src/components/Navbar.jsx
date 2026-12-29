@@ -10,6 +10,8 @@ const Navbar = () => {
         navigate('/login');
     };
 
+    const role = user?.role;
+
     return (
         <nav className="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm">
             <div className="container">
@@ -31,17 +33,24 @@ const Navbar = () => {
                                 Explore
                             </Link>
                         </li>
-                        {user && (
+                        {user && (role === 'renter' || role === 'admin') && (
                             <li className="nav-item">
                                 <Link className="nav-link" to="/bookings">
                                     My Bookings
                                 </Link>
                             </li>
                         )}
-                        {user && (user.role === 'host' || user.role === 'admin') && (
+                        {user && (role === 'host' || role === 'admin') && (
                             <li className="nav-item">
                                 <Link className="nav-link" to="/host">
                                     Host Dashboard
+                                </Link>
+                            </li>
+                        )}
+                        {user && role === 'admin' && (
+                            <li className="nav-item">
+                                <Link className="nav-link" to="/admin">
+                                    Admin
                                 </Link>
                             </li>
                         )}
@@ -52,7 +61,7 @@ const Navbar = () => {
                                 <span className="text-light small me-2">
                                     {user.fullname || user.email}{' '}
                                     <span className="badge bg-secondary text-uppercase">
-                                        {user.role}
+                                        {role}
                                     </span>
                                 </span>
                                 <button

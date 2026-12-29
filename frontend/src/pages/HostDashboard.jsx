@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../api/client';
+import { useAuth } from '../context/AuthContext';
+
+const getId = (val) => (typeof val === 'object' ? val?._id : val);
 
 const HostDashboard = () => {
+    const { user } = useAuth();
     const [bookings, setBookings] = useState([]);
     const [venues, setVenues] = useState([]);
     const [msg, setMsg] = useState('');
@@ -25,16 +30,37 @@ const HostDashboard = () => {
                 api.get('/bookings/mine'),
                 api.get('/venues'),
             ]);
-            setBookings(bRes.data.bookings || []);
-            setVenues(vRes.data.venues || vRes.data || []);
+
+            const allVenues = vRes.data.venues || vRes.data || [];
+            const ownedVenues =
+                user?.role === 'admin'
+                    ? allVenues
+                    : allVenues.filter(
+                        (v) => String(getId(v.hostId)) === String(user?._id)
+                    );
+            const ownedVenueIds = new Set(ownedVenues.map((v) => String(v._id)));
+
+            const allBookings = bRes.data.bookings || [];
+            const incomingBookings =
+                user?.role === 'admin'
+                    ? allBookings
+                    : allBookings.filter((b) => {
+                        const bHostId = getId(b.hostId) || getId(b.venueId?.hostId);
+                        const bVenueId = getId(b.venueId);
+                        if (bHostId) return String(bHostId) === String(user?._id);
+                        return ownedVenueIds.has(String(bVenueId));
+                    });
+
+            setVenues(ownedVenues);
+            setBookings(incomingBookings);
         } catch (err) {
             setMsg(err.response?.data?.message || 'Error loading dashboard');
         }
     };
 
     useEffect(() => {
-        loadData();
-    }, []);
+        if (user?._id) loadData();
+    }, [user?._id, user?.role]);
 
     const handleCreateVenue = async (e) => {
         e.preventDefault();
@@ -99,7 +125,7 @@ const HostDashboard = () => {
                 <div className="col-md-4">
                     <div className="card shadow-sm border-0 bg-dark text-white">
                         <div className="card-body">
-                            <div className="small opacity-75">Total Bookings</div>
+                            <div className="small opacity-75">Bookings on My Listings</div>
                             <h3 className="fw-bold mb-0">{bookings.length}</h3>
                         </div>
                     </div>
@@ -107,7 +133,7 @@ const HostDashboard = () => {
                 <div className="col-md-4">
                     <div className="card shadow-sm border-0 bg-success text-white">
                         <div className="card-body">
-                            <div className="small opacity-75">Listed Venues</div>
+                            <div className="small opacity-75">My Listings</div>
                             <h3 className="fw-bold mb-0">{venues.length}</h3>
                         </div>
                     </div>
@@ -227,7 +253,7 @@ const HostDashboard = () => {
                                         }
                                         required
                                     >
-                                        <option value="">Select Venue</option>
+                                        <option value="">Select My Venue</option>
                                         {venues.map((v) => (
                                             <option key={v._id} value={v._id}>
                                                 {v.title}
@@ -263,9 +289,64 @@ const HostDashboard = () => {
                 </div>
             </div>
 
+            {/* My Listings */}
+            <div className="mt-4">
+                <h5 className="fw-bold mb-3">My Listings ({venues.length})</h5>
+                <div className="table-responsive shadow-sm rounded border">
+                    <table className="table table-hover align-middle mb-0 bg-white">
+                        <thead className="table-light">
+                            <tr>
+                                <th>Title</th>
+                                <th>Category</th>
+                                <th>Location</th>
+                                <th>Hourly</th>
+                                <th>Status</th>
+                                <th className="text-end">View</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {venues.length === 0 ? (
+                                <tr>
+                                    <td colSpan="6" className="text-center text-muted py-3">
+                                        No listings under your account yet.
+                                    </td>
+                                </tr>
+                            ) : (
+                                venues.map((v) => (
+                                    <tr key={v._id}>
+                                        <td className="fw-semibold">{v.title}</td>
+                                        <td className="small">{v.category}</td>
+                                        <td className="small">{v.location}</td>
+                                        <td className="small">
+                                            KES {Number(v.hourlyRate || 0).toLocaleString()}
+                                        </td>
+                                        <td>
+                                            <span
+                                                className={`badge bg-${v.isApproved ? 'success' : 'warning text-dark'
+                                                    }`}
+                                            >
+                                                {v.isApproved ? 'Approved' : 'Pending'}
+                                            </span>
+                                        </td>
+                                        <td className="text-end">
+                                            <Link
+                                                to={`/venues/${v._id}`}
+                                                className="btn btn-outline-secondary btn-sm"
+                                            >
+                                                Open
+                                            </Link>
+                                        </td>
+                                    </tr>
+                                ))
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
             {/* Incoming Bookings */}
             <div className="mt-4">
-                <h5 className="fw-bold mb-3">Recent Bookings</h5>
+                <h5 className="fw-bold mb-3">Bookings on My Listings ({bookings.length})</h5>
                 <div className="table-responsive shadow-sm rounded border">
                     <table className="table table-hover align-middle mb-0 bg-white">
                         <thead className="table-light">
@@ -279,20 +360,28 @@ const HostDashboard = () => {
                             </tr>
                         </thead>
                         <tbody>
-                            {bookings.map((b) => (
-                                <tr key={b._id}>
-                                    <td className="small fw-semibold">{b.referenceCode}</td>
-                                    <td>{b.venueId?.title || 'Venue'}</td>
-                                    <td className="small">{b.renterId?.fullname || 'Renter'}</td>
-                                    <td className="small">
-                                        {new Date(b.bookingDate).toLocaleDateString()}
-                                    </td>
-                                    <td className="small">KES {b.amountPaid || 0}</td>
-                                    <td>
-                                        <span className="badge bg-secondary">{b.status}</span>
+                            {bookings.length === 0 ? (
+                                <tr>
+                                    <td colSpan="6" className="text-center text-muted py-3">
+                                        No bookings on your listings yet.
                                     </td>
                                 </tr>
-                            ))}
+                            ) : (
+                                bookings.map((b) => (
+                                    <tr key={b._id}>
+                                        <td className="small fw-semibold">{b.referenceCode}</td>
+                                        <td>{b.venueId?.title || 'Venue'}</td>
+                                        <td className="small">{b.renterId?.fullname || 'Renter'}</td>
+                                        <td className="small">
+                                            {new Date(b.bookingDate).toLocaleDateString()}
+                                        </td>
+                                        <td className="small">KES {b.amountPaid || 0}</td>
+                                        <td>
+                                            <span className="badge bg-secondary">{b.status}</span>
+                                        </td>
+                                    </tr>
+                                ))
+                            )}
                         </tbody>
                     </table>
                 </div>
