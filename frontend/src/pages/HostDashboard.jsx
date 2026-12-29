@@ -1,0 +1,304 @@
+import { useEffect, useState } from 'react';
+import api from '../api/client';
+
+const HostDashboard = () => {
+    const [bookings, setBookings] = useState([]);
+    const [venues, setVenues] = useState([]);
+    const [msg, setMsg] = useState('');
+    const [newVenue, setNewVenue] = useState({
+        title: '',
+        category: 'Conference Hall',
+        location: '',
+        capacity: 50,
+        hourlyRate: 2500,
+        dailyRate: 15000,
+    });
+    const [blockForm, setBlockForm] = useState({
+        venueId: '',
+        date: '',
+        reason: 'Maintenance',
+    });
+
+    const loadData = async () => {
+        try {
+            const [bRes, vRes] = await Promise.all([
+                api.get('/bookings/mine'),
+                api.get('/venues'),
+            ]);
+            setBookings(bRes.data.bookings || []);
+            setVenues(vRes.data.venues || vRes.data || []);
+        } catch (err) {
+            setMsg(err.response?.data?.message || 'Error loading dashboard');
+        }
+    };
+
+    useEffect(() => {
+        loadData();
+    }, []);
+
+    const handleCreateVenue = async (e) => {
+        e.preventDefault();
+        try {
+            await api.post('/venues', newVenue);
+            setMsg('Venue created (pending admin approval).');
+            setNewVenue({
+                title: '',
+                category: 'Conference Hall',
+                location: '',
+                capacity: 50,
+                hourlyRate: 2500,
+                dailyRate: 15000,
+            });
+            loadData();
+        } catch (err) {
+            setMsg(err.response?.data?.message || 'Could not create venue');
+        }
+    };
+
+    const handleBlockDate = async (e) => {
+        e.preventDefault();
+        if (!blockForm.venueId || !blockForm.date) return;
+        try {
+            await api.post(`/venues/${blockForm.venueId}/blocked-dates`, {
+                date: blockForm.date,
+                isFullDay: true,
+                reason: blockForm.reason,
+            });
+            setMsg('Date blocked successfully.');
+            setBlockForm({ venueId: '', date: '', reason: 'Maintenance' });
+            loadData();
+        } catch (err) {
+            setMsg(err.response?.data?.message || 'Could not block date');
+        }
+    };
+
+    const totalEarnings = bookings
+        .filter((b) => b.status === 'confirmed')
+        .reduce((sum, b) => sum + Number(b.amountPaid || 0), 0);
+
+    return (
+        <div className="container py-4">
+            <h3 className="fw-bold mb-3">Host Dashboard</h3>
+            {msg && (
+                <div className="alert alert-info alert-dismissible py-2">
+                    {msg}
+                    <button className="btn-close" onClick={() => setMsg('')} />
+                </div>
+            )}
+
+            {/* Live Summary Cards */}
+            <div className="row g-3 mb-4">
+                <div className="col-md-4">
+                    <div className="card shadow-sm border-0 bg-primary text-white">
+                        <div className="card-body">
+                            <div className="small opacity-75">Confirmed Earnings</div>
+                            <h3 className="fw-bold mb-0">KES {totalEarnings.toLocaleString()}</h3>
+                        </div>
+                    </div>
+                </div>
+                <div className="col-md-4">
+                    <div className="card shadow-sm border-0 bg-dark text-white">
+                        <div className="card-body">
+                            <div className="small opacity-75">Total Bookings</div>
+                            <h3 className="fw-bold mb-0">{bookings.length}</h3>
+                        </div>
+                    </div>
+                </div>
+                <div className="col-md-4">
+                    <div className="card shadow-sm border-0 bg-success text-white">
+                        <div className="card-body">
+                            <div className="small opacity-75">Listed Venues</div>
+                            <h3 className="fw-bold mb-0">{venues.length}</h3>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div className="row g-4">
+                {/* Create Venue */}
+                <div className="col-lg-6">
+                    <div className="card shadow-sm">
+                        <div className="card-body">
+                            <h5 className="fw-bold mb-3">Add New Venue</h5>
+                            <form onSubmit={handleCreateVenue}>
+                                <div className="mb-2">
+                                    <input
+                                        className="form-control"
+                                        placeholder="Venue Title"
+                                        value={newVenue.title}
+                                        onChange={(e) =>
+                                            setNewVenue({ ...newVenue, title: e.target.value })
+                                        }
+                                        required
+                                    />
+                                </div>
+                                <div className="row g-2 mb-2">
+                                    <div className="col">
+                                        <input
+                                            className="form-control"
+                                            placeholder="Category"
+                                            value={newVenue.category}
+                                            onChange={(e) =>
+                                                setNewVenue({
+                                                    ...newVenue,
+                                                    category: e.target.value,
+                                                })
+                                            }
+                                            required
+                                        />
+                                    </div>
+                                    <div className="col">
+                                        <input
+                                            className="form-control"
+                                            placeholder="Location"
+                                            value={newVenue.location}
+                                            onChange={(e) =>
+                                                setNewVenue({
+                                                    ...newVenue,
+                                                    location: e.target.value,
+                                                })
+                                            }
+                                            required
+                                        />
+                                    </div>
+                                </div>
+                                <div className="row g-2 mb-3">
+                                    <div className="col">
+                                        <input
+                                            type="number"
+                                            className="form-control"
+                                            placeholder="Capacity"
+                                            value={newVenue.capacity}
+                                            onChange={(e) =>
+                                                setNewVenue({
+                                                    ...newVenue,
+                                                    capacity: Number(e.target.value),
+                                                })
+                                            }
+                                        />
+                                    </div>
+                                    <div className="col">
+                                        <input
+                                            type="number"
+                                            className="form-control"
+                                            placeholder="Hourly Rate"
+                                            value={newVenue.hourlyRate}
+                                            onChange={(e) =>
+                                                setNewVenue({
+                                                    ...newVenue,
+                                                    hourlyRate: Number(e.target.value),
+                                                })
+                                            }
+                                        />
+                                    </div>
+                                    <div className="col">
+                                        <input
+                                            type="number"
+                                            className="form-control"
+                                            placeholder="Daily Rate"
+                                            value={newVenue.dailyRate}
+                                            onChange={(e) =>
+                                                setNewVenue({
+                                                    ...newVenue,
+                                                    dailyRate: Number(e.target.value),
+                                                })
+                                            }
+                                        />
+                                    </div>
+                                </div>
+                                <button className="btn btn-primary w-100">Create Listing</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Block Date */}
+                <div className="col-lg-6">
+                    <div className="card shadow-sm">
+                        <div className="card-body">
+                            <h5 className="fw-bold mb-3">Block a Date</h5>
+                            <form onSubmit={handleBlockDate}>
+                                <div className="mb-2">
+                                    <select
+                                        className="form-select"
+                                        value={blockForm.venueId}
+                                        onChange={(e) =>
+                                            setBlockForm({ ...blockForm, venueId: e.target.value })
+                                        }
+                                        required
+                                    >
+                                        <option value="">Select Venue</option>
+                                        {venues.map((v) => (
+                                            <option key={v._id} value={v._id}>
+                                                {v.title}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div className="mb-2">
+                                    <input
+                                        type="date"
+                                        className="form-control"
+                                        value={blockForm.date}
+                                        onChange={(e) =>
+                                            setBlockForm({ ...blockForm, date: e.target.value })
+                                        }
+                                        required
+                                    />
+                                </div>
+                                <div className="mb-3">
+                                    <input
+                                        className="form-control"
+                                        placeholder="Reason (e.g. Maintenance)"
+                                        value={blockForm.reason}
+                                        onChange={(e) =>
+                                            setBlockForm({ ...blockForm, reason: e.target.value })
+                                        }
+                                    />
+                                </div>
+                                <button className="btn btn-outline-dark w-100">Block Date</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Incoming Bookings */}
+            <div className="mt-4">
+                <h5 className="fw-bold mb-3">Recent Bookings</h5>
+                <div className="table-responsive shadow-sm rounded border">
+                    <table className="table table-hover align-middle mb-0 bg-white">
+                        <thead className="table-light">
+                            <tr>
+                                <th>Ref</th>
+                                <th>Venue</th>
+                                <th>Renter</th>
+                                <th>Date</th>
+                                <th>Paid</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {bookings.map((b) => (
+                                <tr key={b._id}>
+                                    <td className="small fw-semibold">{b.referenceCode}</td>
+                                    <td>{b.venueId?.title || 'Venue'}</td>
+                                    <td className="small">{b.renterId?.fullname || 'Renter'}</td>
+                                    <td className="small">
+                                        {new Date(b.bookingDate).toLocaleDateString()}
+                                    </td>
+                                    <td className="small">KES {b.amountPaid || 0}</td>
+                                    <td>
+                                        <span className="badge bg-secondary">{b.status}</span>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+export default HostDashboard;
