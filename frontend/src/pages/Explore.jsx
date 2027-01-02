@@ -1,49 +1,71 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import api from '../api/client';
+import { useToast } from '../context/ToastContext';
 
 const Explore = () => {
+    const { toast } = useToast();
+    const [searchParams, setSearchParams] = useSearchParams();
     const [venues, setVenues] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState('');
-    const [filters, setFilters] = useState({
-        search: '',
-        category: '',
-        location: '',
-        maxPrice: '',
-    });
+    const [filters, setFilters] = useState(() => ({
+        search: searchParams.get('search') || '',
+        category: searchParams.get('category') || '',
+        location: searchParams.get('location') || '',
+        maxPrice: searchParams.get('maxPrice') || '',
+    }));
 
-    const fetchVenues = async (activeFilters = filters) => {
-        setLoading(true);
-        setError('');
-        try {
-            const params = {};
-            if (activeFilters.search) params.search = activeFilters.search;
-            if (activeFilters.category) params.category = activeFilters.category;
-            if (activeFilters.location) params.location = activeFilters.location;
-            if (activeFilters.maxPrice) params.maxPrice = activeFilters.maxPrice;
+    const fetchVenues = useCallback(
+        async (activeFilters) => {
+            setLoading(true);
+            try {
+                const params = {};
+                if (activeFilters.search) params.search = activeFilters.search;
+                if (activeFilters.category) params.category = activeFilters.category;
+                if (activeFilters.location) params.location = activeFilters.location;
+                if (activeFilters.maxPrice) params.maxPrice = activeFilters.maxPrice;
 
-            const { data } = await api.get('/venues', { params });
-            setVenues(data.venues || data || []);
-        } catch (err) {
-            setError(err.response?.data?.message || 'Could not load venues');
-        } finally {
-            setLoading(false);
-        }
-    };
+                const { data } = await api.get('/venues', { params });
+                setVenues(data.venues || data || []);
+            } catch (err) {
+                toast.error(err.response?.data?.message || 'Could not load venues');
+            } finally {
+                setLoading(false);
+            }
+        },
+        [toast]
+    );
 
     useEffect(() => {
-        fetchVenues();
-    }, []);
+        const nextFilters = {
+            search: searchParams.get('search') || '',
+            category: searchParams.get('category') || '',
+            location: searchParams.get('location') || '',
+            maxPrice: searchParams.get('maxPrice') || '',
+        };
+        setFilters(nextFilters);
+        fetchVenues(nextFilters);
+    }, [searchParams, fetchVenues]);
+
+    const syncQueryParams = (nextFilters) => {
+        const nextParams = new URLSearchParams();
+        if (nextFilters.search.trim()) nextParams.set('search', nextFilters.search.trim());
+        if (nextFilters.category.trim()) nextParams.set('category', nextFilters.category.trim());
+        if (nextFilters.location.trim()) nextParams.set('location', nextFilters.location.trim());
+        if (nextFilters.maxPrice !== '') nextParams.set('maxPrice', String(nextFilters.maxPrice));
+        setSearchParams(nextParams, { replace: true });
+    };
 
     const handleSubmit = (e) => {
         e.preventDefault();
+        syncQueryParams(filters);
         fetchVenues(filters);
     };
 
     const handleReset = () => {
         const cleared = { search: '', category: '', location: '', maxPrice: '' };
         setFilters(cleared);
+        setSearchParams({}, { replace: true });
         fetchVenues(cleared);
     };
 
@@ -120,8 +142,6 @@ const Explore = () => {
                     </div>
                 </div>
             </form>
-
-            {error && <div className="alert alert-danger py-2">{error}</div>}
 
             {loading ? (
                 <div className="text-muted py-5 text-center">Loading venues...</div>

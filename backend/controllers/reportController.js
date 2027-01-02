@@ -1,6 +1,7 @@
 import PDFDocument from 'pdfkit';
 import ExcelJS from 'exceljs';
 import Booking from '../models/Booking.js';
+import Transaction from '../models/Transaction.js';
 import User from '../models/User.js';
 import Venue from '../models/Venue.js';
 import { generateReceiptPdfBuffer, sendBookingEmail } from '../utils/mailer.js';
@@ -63,7 +64,7 @@ export const downloadBookingReceipt = async (req, res, next) => {
         doc.fontSize(11).fillColor('#111827').text(`Reference Code: ${booking.referenceCode}`);
         doc.fillColor('#111827').text('Status: ', { continued: true });
         doc.fillColor(statusColor(booking.status)).text(statusLabel);
-        doc.fillColor('#111827').text(`Issued On: ${new Date().toLocaleString()}`);
+        doc.fillColor('#111827').text(`Issued On: ${new Date().toLocaleString('en-GB')}`);
         doc.moveDown(1);
 
         // Venue Details
@@ -73,7 +74,7 @@ export const downloadBookingReceipt = async (req, res, next) => {
         doc.text(`Venue: ${booking.venueId?.title || 'N/A'}`);
         doc.text(`Category: ${booking.venueId?.category || 'N/A'}`);
         doc.text(`Location: ${booking.venueId?.location || 'N/A'}`);
-        doc.text(`Date: ${new Date(booking.bookingDate).toLocaleDateString()}`);
+        doc.text(`Date: ${new Date(booking.bookingDate).toLocaleDateString('en-GB')}`);
         doc.text(`Time Slot: ${booking.startTime} - ${booking.endTime} (${booking.bookingType})`);
         doc.moveDown(1);
 
@@ -139,12 +140,21 @@ export const emailBookingReceipt = async (req, res, next) => {
             throw new Error('No recipient email available');
         }
 
+        const latestTx = await Transaction.findOne({
+            bookingId: booking._id,
+            status: 'confirmed',
+        })
+            .sort({ paidAt: -1, createdAt: -1 })
+            .select('mpesaReceiptNumber')
+            .lean();
+
         const pdfBuffer = await generateReceiptPdfBuffer(booking);
         const result = await sendBookingEmail({
             bookingId: booking._id,
             event: 'receipt',
             to: targetEmail,
             recipientName: booking.renterId?.fullname || req.user.fullname,
+            receiptNumber: latestTx?.mpesaReceiptNumber,
             force: true,
             attachments: [
                 {

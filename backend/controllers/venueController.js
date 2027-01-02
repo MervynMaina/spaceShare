@@ -16,6 +16,51 @@ const parseArrayField = (val) => {
         .filter(Boolean);
 };
 
+const normalizeMediaList = (input, resourceType = 'image') => {
+    if (!input) return [];
+    let list = input;
+    if (typeof input === 'string') {
+        try {
+            list = JSON.parse(input);
+        } catch {
+            list = input.split(',');
+        }
+    }
+    if (!Array.isArray(list)) return [];
+
+    return list
+        .map((item) => {
+            if (typeof item === 'string') {
+                const url = item.trim();
+                return url ? { url, publicId: '', resourceType } : null;
+            }
+            if (item && typeof item === 'object' && item.url) {
+                return {
+                    url: String(item.url).trim(),
+                    publicId: item.publicId ? String(item.publicId) : '',
+                    resourceType: item.resourceType || resourceType,
+                };
+            }
+            return null;
+        })
+        .filter(Boolean);
+};
+
+const normalizeUploadedAsset = (uploaded, fallbackType = 'image') => {
+    if (!uploaded) return null;
+    if (typeof uploaded === 'string') {
+        return { url: uploaded, publicId: '', resourceType: fallbackType };
+    }
+    return {
+        url: uploaded.url || uploaded.secure_url || '',
+        publicId: uploaded.publicId || uploaded.public_id || '',
+        resourceType: uploaded.resourceType || fallbackType,
+    };
+};
+
+const canManageVenue = (venue, user) =>
+    venue.hostId.toString() === user._id.toString() || user.role === 'admin';
+
 export const createVenue = async (req, res, next) => {
     try {
         const {
@@ -27,30 +72,53 @@ export const createVenue = async (req, res, next) => {
             hourlyRate,
             dailyRate,
             description,
+            rules,
             amenities,
+            isActive,
         } = req.body;
 
-        const images = [];
+        const images = normalizeMediaList(req.body.images, 'image');
         if (req.files?.images?.length) {
             for (const file of req.files.images) {
-                images.push(await uploadBufferToCloudinary(file.buffer, 'spaceshare/venues/gallery'));
+                const uploaded = await uploadBufferToCloudinary(
+                    file.buffer,
+                    'spaceshare/venues/gallery'
+                );
+                const asset = normalizeUploadedAsset(uploaded, 'image');
+                if (asset?.url) images.push(asset);
             }
+        }
+
+        const videos = normalizeMediaList(req.body.videos, 'video');
+        const videoFiles = [...(req.files?.videos || []), ...(req.files?.media || [])].filter(
+            (f) => f.mimetype?.startsWith('video/')
+        );
+        for (const file of videoFiles) {
+            const uploaded = await uploadBufferToCloudinary(
+                file.buffer,
+                'spaceshare/venues/videos',
+                'video'
+            );
+            const asset = normalizeUploadedAsset(uploaded, 'video');
+            if (asset?.url) videos.push(asset);
         }
 
         let floorPlan;
         if (req.files?.floorPlan?.[0]) {
-            floorPlan = await uploadBufferToCloudinary(
+            const uploaded = await uploadBufferToCloudinary(
                 req.files.floorPlan[0].buffer,
                 'spaceshare/venues/floorplans'
             );
+            floorPlan = normalizeUploadedAsset(uploaded, 'image');
         }
 
         let hostLogo;
         if (req.files?.hostLogo?.[0]) {
-            hostLogo = await uploadBufferToCloudinary(
+            const uploaded = await uploadBufferToCloudinary(
                 req.files.hostLogo[0].buffer,
                 'spaceshare/venues/logos'
             );
+            hostLogo = normalizeUploadedAsset(uploaded, 'image');
         }
 
         const venue = await Venue.create({
@@ -63,11 +131,14 @@ export const createVenue = async (req, res, next) => {
             hourlyRate: Number(hourlyRate || 0),
             dailyRate: Number(dailyRate || 0),
             description: description || '',
+            rules: rules || '',
             amenities: parseArrayField(amenities),
             images,
+            videos,
             floorPlan,
             hostLogo,
-            approvalStatus: 'pending', // Admin reviews before public search
+            isActive: isActive !== undefined ? isActive === true || isActive === 'true' : true,
+            approvalStatus: req.user.role === 'admin' ? 'approved' : 'pending',
         });
 
         res.status(201).json({ success: true, venue });
@@ -93,9 +164,9 @@ export const getVenues = async (req, res, next) => {
 
         const filter = {};
 
-        // Public catalog only shows approved listings unless admin requests all
         if (!(includeAll === 'true' && req.user?.role === 'admin')) {
             filter.approvalStatus = 'approved';
+            filter.isActive = { $ne: false };
         }
 
         if (category) filter.category = category;
@@ -181,9 +252,8 @@ export const updateVenue = async (req, res, next) => {
             throw new Error('Venue not found');
         }
 
-        const isOwner = venue.hostId.toString() === req.user._id.toString();
         const isAdmin = req.user.role === 'admin';
-        if (!isOwner && !isAdmin) {
+        if (!canManageVenue(venue, req.user)) {
             res.status(403);
             throw new Error('Not authorized to update this venue');
         }
@@ -197,6 +267,7 @@ export const updateVenue = async (req, res, next) => {
             'hourlyRate',
             'dailyRate',
             'description',
+            'rules',
         ];
         for (const key of fields) {
             if (req.body[key] !== undefined) {
@@ -205,51 +276,166 @@ export const updateVenue = async (req, res, next) => {
                     : req.body[key];
             }
         }
+
         if (req.body.amenities !== undefined) {
             venue.amenities = parseArrayField(req.body.amenities);
         }
 
-        // Replace hostLogo and clean up old Cloudinary asset
+        if (req.body.isActive !== undefined) {
+            venue.isActive = req.body.isActive === true || req.body.isActive === 'true';
+        }
+
+        // Sync reordering / removals for images
+        let nextImages = venue.images || [];
+        if (req.body.images !== undefined) {
+            const desired = normalizeMediaList(req.body.images, 'image');
+            const desiredUrls = new Set(desired.map((d) => d.url));
+            const removed = nextImages.filter((img) => !desiredUrls.has(img.url));
+            await Promise.all(
+                removed.filter((img) => img.publicId).map((img) => deleteFromCloudinary(img.publicId))
+            );
+            nextImages = desired;
+        }
+
+        if (req.files?.images?.length) {
+            const uploadedAssets = [];
+            for (const file of req.files.images) {
+                const uploaded = await uploadBufferToCloudinary(
+                    file.buffer,
+                    'spaceshare/venues/gallery'
+                );
+                const asset = normalizeUploadedAsset(uploaded, 'image');
+                if (asset?.url) uploadedAssets.push(asset);
+            }
+            if (req.body.replaceImages === 'true') {
+                await Promise.all(
+                    (venue.images || [])
+                        .filter((img) => img.publicId)
+                        .map((img) => deleteFromCloudinary(img.publicId))
+                );
+                nextImages = uploadedAssets;
+            } else {
+                nextImages = [...nextImages, ...uploadedAssets];
+            }
+        }
+        venue.images = nextImages;
+
+        // Sync reordering / removals for videos
+        let nextVideos = venue.videos || [];
+        if (req.body.videos !== undefined) {
+            const desired = normalizeMediaList(req.body.videos, 'video');
+            const desiredUrls = new Set(desired.map((d) => d.url));
+            const removed = nextVideos.filter((vid) => !desiredUrls.has(vid.url));
+            await Promise.all(
+                removed.filter((vid) => vid.publicId).map((vid) => deleteFromCloudinary(vid.publicId))
+            );
+            nextVideos = desired;
+        }
+
+        const videoFiles = [...(req.files?.videos || []), ...(req.files?.media || [])].filter(
+            (f) => f.mimetype?.startsWith('video/')
+        );
+        for (const file of videoFiles) {
+            const uploaded = await uploadBufferToCloudinary(
+                file.buffer,
+                'spaceshare/venues/videos',
+                'video'
+            );
+            const asset = normalizeUploadedAsset(uploaded, 'video');
+            if (asset?.url) nextVideos.push(asset);
+        }
+        venue.videos = nextVideos;
+
         if (req.files?.hostLogo?.[0]) {
             if (venue.hostLogo?.publicId) await deleteFromCloudinary(venue.hostLogo.publicId);
-            venue.hostLogo = await uploadBufferToCloudinary(
+            const uploaded = await uploadBufferToCloudinary(
                 req.files.hostLogo[0].buffer,
                 'spaceshare/venues/logos'
             );
+            venue.hostLogo = normalizeUploadedAsset(uploaded, 'image');
         }
 
-        // Replace floorPlan and clean up old Cloudinary asset
         if (req.files?.floorPlan?.[0]) {
             if (venue.floorPlan?.publicId) await deleteFromCloudinary(venue.floorPlan.publicId);
-            venue.floorPlan = await uploadBufferToCloudinary(
+            const uploaded = await uploadBufferToCloudinary(
                 req.files.floorPlan[0].buffer,
                 'spaceshare/venues/floorplans'
             );
+            venue.floorPlan = normalizeUploadedAsset(uploaded, 'image');
         }
 
-        // Replace or append gallery images
-        if (req.files?.images?.length) {
-            const uploaded = [];
-            for (const file of req.files.images) {
-                uploaded.push(await uploadBufferToCloudinary(file.buffer, 'spaceshare/venues/gallery'));
-            }
-            if (req.body.replaceImages === 'true') {
-                for (const img of venue.images) {
-                    await deleteFromCloudinary(img.publicId);
-                }
-                venue.images = uploaded;
-            } else {
-                venue.images.push(...uploaded);
-            }
-        }
-
-        // Re-queue host edits for admin approval
         if (!isAdmin) {
             venue.approvalStatus = 'pending';
         }
 
         await venue.save();
         res.status(200).json({ success: true, venue });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const uploadVenueMediaHandler = async (req, res, next) => {
+    try {
+        const venue = await Venue.findById(req.params.id);
+        if (!venue) {
+            res.status(404);
+            throw new Error('Venue not found');
+        }
+        if (!canManageVenue(venue, req.user)) {
+            res.status(403);
+            throw new Error('Not authorized to upload media for this venue');
+        }
+
+        const addedImages = [];
+        const addedVideos = [];
+
+        const imageFiles = [
+            ...(req.files?.images || []),
+            ...(req.files?.media || []).filter((f) => f.mimetype?.startsWith('image/')),
+        ];
+        for (const file of imageFiles) {
+            const uploaded = await uploadBufferToCloudinary(
+                file.buffer,
+                'spaceshare/venues/gallery'
+            );
+            const asset = normalizeUploadedAsset(uploaded, 'image');
+            if (asset?.url) {
+                venue.images.push(asset);
+                addedImages.push(asset);
+            }
+        }
+
+        const videoFiles = [
+            ...(req.files?.videos || []),
+            ...(req.files?.media || []).filter((f) => f.mimetype?.startsWith('video/')),
+        ];
+        for (const file of videoFiles) {
+            const uploaded = await uploadBufferToCloudinary(
+                file.buffer,
+                'spaceshare/venues/videos',
+                'video'
+            );
+            const asset = normalizeUploadedAsset(uploaded, 'video');
+            if (asset?.url) {
+                venue.videos.push(asset);
+                addedVideos.push(asset);
+            }
+        }
+
+        if (req.user.role !== 'admin') {
+            venue.approvalStatus = 'pending';
+        }
+
+        await venue.save();
+        res.status(200).json({
+            success: true,
+            images: venue.images,
+            videos: venue.videos,
+            addedImages,
+            addedVideos,
+            venue,
+        });
     } catch (error) {
         next(error);
     }
@@ -263,17 +449,20 @@ export const deleteVenue = async (req, res, next) => {
             throw new Error('Venue not found');
         }
 
-        const isOwner = venue.hostId.toString() === req.user._id.toString();
-        const isAdmin = req.user.role === 'admin';
-        if (!isOwner && !isAdmin) {
+        if (!canManageVenue(venue, req.user)) {
             res.status(403);
             throw new Error('Not authorized to delete this venue');
         }
 
         await Promise.all([
-            ...(venue.images || []).map((img) => deleteFromCloudinary(img.publicId)),
-            deleteFromCloudinary(venue.floorPlan?.publicId),
-            deleteFromCloudinary(venue.hostLogo?.publicId),
+            ...(venue.images || [])
+                .filter((img) => img.publicId)
+                .map((img) => deleteFromCloudinary(img.publicId)),
+            ...(venue.videos || [])
+                .filter((vid) => vid.publicId)
+                .map((vid) => deleteFromCloudinary(vid.publicId, 'video')),
+            venue.floorPlan?.publicId ? deleteFromCloudinary(venue.floorPlan.publicId) : null,
+            venue.hostLogo?.publicId ? deleteFromCloudinary(venue.hostLogo.publicId) : null,
         ]);
 
         await venue.deleteOne();

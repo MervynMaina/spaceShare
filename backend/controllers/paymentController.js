@@ -1,12 +1,11 @@
 import Booking from '../models/Booking.js';
 import Transaction from '../models/Transaction.js';
-import User from '../models/User.js';
 import {
     initiateStkPush,
     normalizeKenyanPhone,
     queryStkStatus,
 } from '../utils/daraja.js';
-import { sendBookingEmail } from '../utils/mailer.js';
+import { sendBookingConfirmationWithReceipt } from '../utils/mailer.js';
 
 const extractCallbackMeta = (items = []) => {
     const map = {};
@@ -16,24 +15,10 @@ const extractCallbackMeta = (items = []) => {
     return map;
 };
 
-const notifyBookingConfirmation = async (booking, receiptNumber) => {
+const notifyBookingConfirmation = async (bookingId, receiptNumber) => {
     try {
-        if (!booking) return;
-        const alreadySent = booking.emailLogs?.some(
-            (log) => log.event === 'confirmation' && log.status === 'sent'
-        );
-        if (alreadySent) return;
-
-        const renter = await User.findById(booking.renterId).select('fullname email');
-        if (!renter?.email) return;
-
-        await sendBookingEmail({
-            bookingId: booking._id,
-            event: 'confirmation',
-            to: renter.email,
-            recipientName: renter.fullname,
-            receiptNumber,
-        });
+        if (!bookingId) return;
+        await sendBookingConfirmationWithReceipt(bookingId, receiptNumber);
     } catch (err) {
         console.error('Confirmation email error:', err.message);
     }
@@ -153,21 +138,36 @@ export const handleDarajaCallback = async (req, res) => {
         transaction.rawCallback = req.body;
 
         if (numericCode === 0) {
-            transaction.status = 'confirmed';
-            transaction.mpesaReceiptNumber = meta.MpesaReceiptNumber || transaction.mpesaReceiptNumber;
-            transaction.paidAt = new Date();
-            await transaction.save();
+            const claimedTx = await Transaction.findOneAndUpdate(
+                { _id: transaction._id, status: { $ne: 'confirmed' } },
+                {
+                    $set: {
+                        status: 'confirmed',
+                        mpesaReceiptNumber: meta.MpesaReceiptNumber || transaction.mpesaReceiptNumber,
+                        paidAt: new Date(),
+                        resultCode: String(ResultCode),
+                        resultDesc: ResultDesc || '',
+                        rawCallback: req.body,
+                    },
+                },
+                { new: true }
+            );
 
-            const booking = await Booking.findById(transaction.bookingId);
-            if (booking && booking.status !== 'cancelled') {
-                const paidAmount = Number(meta.Amount || transaction.amount || 0);
-                booking.amountPaid = Number(booking.amountPaid || 0) + paidAmount;
-                booking.status = 'confirmed';
-                booking.slotHoldExpiresAt = undefined;
-                await booking.save();
+            if (claimedTx) {
+                const paidAmount = Number(meta.Amount || claimedTx.amount || 0);
+                const booking = await Booking.findOneAndUpdate(
+                    { _id: claimedTx.bookingId, status: { $ne: 'cancelled' } },
+                    {
+                        $inc: { amountPaid: paidAmount },
+                        $set: { status: 'confirmed' },
+                        $unset: { slotHoldExpiresAt: '' },
+                    },
+                    { new: true }
+                );
 
-                // Non-blocking email dispatch
-                notifyBookingConfirmation(booking, transaction.mpesaReceiptNumber);
+                if (booking) {
+                    notifyBookingConfirmation(booking._id, claimedTx.mpesaReceiptNumber);
+                }
             }
         } else {
             transaction.status = numericCode === 1032 ? 'cancelled' : 'failed';
@@ -199,23 +199,35 @@ export const getTransactionStatus = async (req, res, next) => {
                 const queryRes = await queryStkStatus(transaction.checkoutRequestID);
                 const code = Number(queryRes?.ResultCode);
                 if (code === 0) {
-                    transaction.status = 'confirmed';
-                    transaction.resultCode = String(queryRes.ResultCode);
-                    transaction.resultDesc = queryRes.ResultDesc || '';
-                    transaction.paidAt = new Date();
-                    await transaction.save();
-
-                    const booking = await Booking.findByIdAndUpdate(
-                        transaction.bookingId,
+                    const claimedTx = await Transaction.findOneAndUpdate(
+                        { _id: transaction._id, status: { $ne: 'confirmed' } },
                         {
-                            status: 'confirmed',
-                            $unset: { slotHoldExpiresAt: '' },
+                            $set: {
+                                status: 'confirmed',
+                                resultCode: String(queryRes.ResultCode),
+                                resultDesc: queryRes.ResultDesc || '',
+                                paidAt: new Date(),
+                            },
                         },
                         { new: true }
                     );
 
-                    // Non-blocking email dispatch
-                    notifyBookingConfirmation(booking, transaction.mpesaReceiptNumber);
+                    if (claimedTx) {
+                        const booking = await Booking.findOneAndUpdate(
+                            { _id: claimedTx.bookingId, status: { $ne: 'cancelled' } },
+                            {
+                                $inc: { amountPaid: Number(claimedTx.amount || 0) },
+                                $set: { status: 'confirmed' },
+                                $unset: { slotHoldExpiresAt: '' },
+                            },
+                            { new: true }
+                        );
+
+                        if (booking) {
+                            notifyBookingConfirmation(booking._id, claimedTx.mpesaReceiptNumber);
+                        }
+                        return res.status(200).json({ success: true, transaction: claimedTx });
+                    }
                 }
             } catch {
                 // Sandbox STK Query frequently returns 500/processing while prompt is still open

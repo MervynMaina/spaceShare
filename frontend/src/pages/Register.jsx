@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 
 const Register = () => {
     const { register, loading } = useAuth();
+    const { toast } = useToast();
     const navigate = useNavigate();
     const [form, setForm] = useState({
         fullname: '',
@@ -12,16 +14,15 @@ const Register = () => {
         password: '',
         role: 'renter',
     });
-    const [error, setError] = useState('');
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        setError('');
         const res = await register(form);
         if (!res.success) {
-            setError(res.message);
+            toast.error(res.message || 'Registration failed. Please try again.');
             return;
         }
+        toast.success('Account created successfully!');
         navigate(form.role === 'host' ? '/host' : '/bookings');
     };
 
@@ -30,7 +31,6 @@ const Register = () => {
             <div className="card shadow-sm">
                 <div className="card-body p-4">
                     <h4 className="fw-bold mb-3">Create Account</h4>
-                    {error && <div className="alert alert-danger py-2">{error}</div>}
                     <form onSubmit={handleSubmit}>
                         <div className="mb-3">
                             <label className="form-label">Full Name</label>

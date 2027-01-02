@@ -5,6 +5,7 @@ import {
     getMyVenues,
     getVenueById,
     updateVenue,
+    uploadVenueMediaHandler,
     deleteVenue,
     moderateVenue,
 } from '../controllers/venueController.js';
@@ -20,6 +21,14 @@ router.get('/:id', getVenueById);
 
 router.post('/', protect, authorize('host', 'admin'), uploadVenueMedia, createVenue);
 router.put('/:id', protect, authorize('host', 'admin'), uploadVenueMedia, updateVenue);
+router.patch('/:id', protect, authorize('host', 'admin'), uploadVenueMedia, updateVenue);
+router.post(
+    '/:id/media',
+    protect,
+    authorize('host', 'admin'),
+    uploadVenueMedia,
+    uploadVenueMediaHandler
+);
 router.delete('/:id', protect, authorize('host', 'admin'), deleteVenue);
 
 router.patch('/:id/moderate', protect, authorize('admin'), moderateVenue);

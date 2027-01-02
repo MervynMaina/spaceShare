@@ -1,20 +1,39 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api from '../api/client';
+import MediaGallery from '../components/MediaGallery';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import EditVenueModal from './host/EditVenueModal';
 
 const getId = (val) => (typeof val === 'object' ? val?._id : val);
+
+const toMediaUrls = (items = []) =>
+    items
+        .map((item) => (typeof item === 'string' ? item : item?.url))
+        .filter(Boolean);
+
+const computeHours = (startTime, endTime) => {
+    if (!startTime || !endTime) return 0;
+    const [sh, sm] = startTime.split(':').map(Number);
+    const [eh, em] = endTime.split(':').map(Number);
+    if ([sh, sm, eh, em].some(Number.isNaN)) return 0;
+    const diffMinutes = eh * 60 + em - (sh * 60 + sm);
+    return diffMinutes > 0 ? diffMinutes / 60 : 0;
+};
 
 const VenueDetail = () => {
     const { id } = useParams();
     const { user } = useAuth();
+    const { toast } = useToast();
     const navigate = useNavigate();
+    const redirectTimerRef = useRef(null);
 
     const [venue, setVenue] = useState(null);
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState('');
+    const [notFoundMsg, setNotFoundMsg] = useState('');
     const [submitting, setSubmitting] = useState(false);
-    const [bookingMsg, setBookingMsg] = useState('');
+    const [editingVenue, setEditingVenue] = useState(null);
 
     const [form, setForm] = useState({
         bookingDate: '',
@@ -27,21 +46,60 @@ const VenueDetail = () => {
     useEffect(() => {
         const loadVenue = async () => {
             setLoading(true);
+            setNotFoundMsg('');
             try {
                 const { data } = await api.get(`/venues/${id}`);
-                setVenue(data.venue || data);
+                const loadedVenue = data.venue || data;
+                setVenue(loadedVenue);
+                if (loadedVenue?.capacity) {
+                    setForm((prev) => ({
+                        ...prev,
+                        guestCount: Math.min(prev.guestCount, loadedVenue.capacity),
+                    }));
+                }
             } catch (err) {
-                setError(err.response?.data?.message || 'Venue not found');
+                const msg = err.response?.data?.message || 'Venue not found';
+                setNotFoundMsg(msg);
+                toast.error(msg);
             } finally {
                 setLoading(false);
             }
         };
         loadVenue();
-    }, [id]);
+    }, [id, toast]);
+
+    useEffect(() => {
+        return () => {
+            if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+        };
+    }, []);
 
     const isOwnListing =
         Boolean(user?._id && venue?.hostId) &&
         String(getId(venue.hostId)) === String(user._id);
+
+    const canManageListing = Boolean(user && (isOwnListing || user.role === 'admin'));
+
+    const cardRole =
+        user?.role === 'admin' || user?.role === 'host' ? user.role : 'renter';
+
+    const photoUrls = useMemo(() => {
+        const raw = venue?.images?.length ? venue.images : venue?.photos || [];
+        return toMediaUrls(raw);
+    }, [venue]);
+
+    const videoUrls = useMemo(() => toMediaUrls(venue?.videos || []), [venue]);
+
+    const estimatedHours = useMemo(
+        () => computeHours(form.startTime, form.endTime),
+        [form.startTime, form.endTime]
+    );
+
+    const estimatedSubtotal = useMemo(() => {
+        const hourly = Number(venue?.hourlyRate || 0);
+        if (!estimatedHours || !hourly) return null;
+        return Math.round(estimatedHours * hourly);
+    }, [estimatedHours, venue?.hourlyRate]);
 
     const handleBook = async (e) => {
         e.preventDefault();
@@ -50,24 +108,22 @@ const VenueDetail = () => {
             return;
         }
         if (isOwnListing) {
-            setError('You cannot book your own venue listing.');
+            toast.warning('You cannot book your own venue listing.');
             return;
         }
         setSubmitting(true);
-        setBookingMsg('');
-        setError('');
         try {
             const { data } = await api.post('/bookings', {
                 venueId: id,
                 ...form,
                 guestCount: Number(form.guestCount),
             });
-            setBookingMsg(
+            toast.success(
                 `Slot reserved (${data.booking?.referenceCode || 'OK'}). Redirecting to My Bookings...`
             );
-            setTimeout(() => navigate('/bookings'), 1200);
+            redirectTimerRef.current = setTimeout(() => navigate('/bookings'), 1200);
         } catch (err) {
-            setError(
+            toast.error(
                 err.response?.data?.message || 'Could not create booking (check slot conflicts)'
             );
         } finally {
@@ -78,58 +134,73 @@ const VenueDetail = () => {
     if (loading) return <div className="container py-5 text-muted">Loading venue...</div>;
     if (!venue) {
         return (
-            <div className="container py-5 alert alert-danger">
-                {error || 'Venue not found'}
+            <div className="container py-5">
+                <div className="alert alert-danger mb-0">{notFoundMsg || 'Venue not found'}</div>
             </div>
         );
     }
 
-    const cover =
-        venue.images?.[0]?.url ||
-        venue.images?.[0] ||
-        'https://via.placeholder.com/900x420?text=SpaceShare+Venue';
-
     return (
         <div className="container py-4">
-            <Link to="/" className="btn btn-link px-0 mb-3 text-decoration-none">
-                ← Back to Explore
-            </Link>
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <Link to="/explore" className="btn btn-link px-0 text-decoration-none">
+                    ← Back to Explore
+                </Link>
+                {canManageListing && (
+                    <button
+                        type="button"
+                        className="btn btn-outline-primary btn-sm"
+                        onClick={() => setEditingVenue(venue)}
+                    >
+                        Edit Listing &amp; Media
+                    </button>
+                )}
+            </div>
 
-            <div className="row g-4">
+            <div className="row g-4 align-items-start">
                 <div className="col-lg-7">
-                    <img
-                        src={cover}
-                        alt={venue.title}
-                        className="img-fluid rounded shadow-sm mb-3 w-100"
-                        style={{ maxHeight: 380, objectFit: 'cover' }}
-                    />
-                    <span className="badge bg-light text-dark border mb-2">{venue.category}</span>
+                    <div className="mb-3">
+                        <MediaGallery
+                            photos={photoUrls}
+                            videos={videoUrls}
+                            title={venue.title}
+                        />
+                    </div>
+
+                    <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        <span className="badge ss-role-badge">{venue.category}</span>
+                        {venue.isActive === false && (
+                            <span className="badge bg-secondary">Inactive</span>
+                        )}
+                        {venue.approvalStatus && venue.approvalStatus !== 'approved' && (
+                            <span className="badge bg-warning text-dark text-uppercase">
+                                {venue.approvalStatus}
+                            </span>
+                        )}
+                    </div>
+
                     <h2 className="fw-bold">{venue.title}</h2>
                     <p className="text-muted mb-3">{venue.location}</p>
 
                     <div className="row g-2 mb-4">
-                        <div className="col-4">
-                            <div className="border rounded p-2 text-center bg-light">
-                                <div className="small text-muted">Capacity</div>
-                                <div className="fw-semibold">{venue.capacity} guests</div>
-                            </div>
-                        </div>
-                        <div className="col-4">
-                            <div className="border rounded p-2 text-center bg-light">
-                                <div className="small text-muted">Hourly</div>
-                                <div className="fw-semibold">
-                                    KES {Number(venue.hourlyRate || 0).toLocaleString()}
+                        {[
+                            ['Capacity', `${venue.capacity} guests`],
+                            ['Hourly', `KES ${Number(venue.hourlyRate || 0).toLocaleString()}`],
+                            ['Daily', `KES ${Number(venue.dailyRate || 0).toLocaleString()}`],
+                        ].map(([label, val]) => (
+                            <div className="col-4" key={label}>
+                                <div
+                                    className="rounded p-2 text-center border"
+                                    style={{
+                                        backgroundColor: 'var(--ss-surface-alt)',
+                                        borderColor: 'var(--ss-border)',
+                                    }}
+                                >
+                                    <div className="small text-muted">{label}</div>
+                                    <div className="fw-semibold small">{val}</div>
                                 </div>
                             </div>
-                        </div>
-                        <div className="col-4">
-                            <div className="border rounded p-2 text-center bg-light">
-                                <div className="small text-muted">Daily</div>
-                                <div className="fw-semibold">
-                                    KES {Number(venue.dailyRate || 0).toLocaleString()}
-                                </div>
-                            </div>
-                        </div>
+                        ))}
                     </div>
 
                     {venue.description && (
@@ -139,12 +210,19 @@ const VenueDetail = () => {
                         </>
                     )}
 
+                    {venue.rules && (
+                        <>
+                            <h5 className="fw-semibold mt-3">House rules</h5>
+                            <p className="text-muted">{venue.rules}</p>
+                        </>
+                    )}
+
                     {venue.amenities?.length > 0 && (
                         <>
                             <h5 className="fw-semibold mt-3">Amenities</h5>
                             <div className="d-flex flex-wrap gap-2">
                                 {venue.amenities.map((item, idx) => (
-                                    <span key={idx} className="badge bg-secondary-subtle text-dark">
+                                    <span key={idx} className="badge ss-role-badge">
                                         {item}
                                     </span>
                                 ))}
@@ -153,19 +231,24 @@ const VenueDetail = () => {
                     )}
                 </div>
 
-                <div className="col-lg-5">
-                    <div className="card shadow-sm border-0 sticky-top" style={{ top: '1.5rem' }}>
-                        <div className="card-body p-4">
-                            <h5 className="fw-bold mb-3">Reserve this Venue</h5>
-                            {error && <div className="alert alert-danger py-2">{error}</div>}
-                            {bookingMsg && (
-                                <div className="alert alert-success py-2">{bookingMsg}</div>
-                            )}
+                <div className="col-lg-5" data-role={cardRole}>
+                    <div className="ss-booking-card sticky-top ss-sticky-offset ss-sticky-lg">
+                        <div className="ss-booking-card-header d-flex justify-content-between align-items-center">
+                            <div>
+                                <div className="small text-muted">Booking Summary</div>
+                                <h5 className="fw-bold mb-0">Reserve this Venue</h5>
+                            </div>
+                            <span className="badge ss-role-badge">Instant Hold</span>
+                        </div>
 
+                        <div className="card-body p-4">
                             {isOwnListing ? (
                                 <div className="alert alert-secondary mb-0">
                                     This is your listing. Manage dates and bookings from the{' '}
-                                    <Link to="/host">Host Dashboard</Link>.
+                                    <Link to={user?.role === 'admin' ? '/admin' : '/host'}>
+                                        {user?.role === 'admin' ? 'Admin Dashboard' : 'Host Dashboard'}
+                                    </Link>
+                                    .
                                 </div>
                             ) : (
                                 <form onSubmit={handleBook}>
@@ -235,9 +318,27 @@ const VenueDetail = () => {
                                             }
                                         />
                                     </div>
+
+                                    {estimatedSubtotal !== null && (
+                                        <div
+                                            className="d-flex justify-content-between align-items-center rounded px-3 py-2 mb-3 border small"
+                                            style={{
+                                                backgroundColor: 'var(--ss-surface-alt)',
+                                                borderColor: 'var(--ss-border)',
+                                            }}
+                                        >
+                                            <span className="text-muted">
+                                                Est. ({estimatedHours} hr{estimatedHours === 1 ? '' : 's'})
+                                            </span>
+                                            <span className="fw-semibold">
+                                                KES {estimatedSubtotal.toLocaleString()}
+                                            </span>
+                                        </div>
+                                    )}
+
                                     <button
                                         type="submit"
-                                        className="btn btn-primary w-100"
+                                        className="btn btn-primary w-100 ss-booking-submit"
                                         disabled={submitting}
                                     >
                                         {submitting
@@ -252,6 +353,13 @@ const VenueDetail = () => {
                     </div>
                 </div>
             </div>
+
+            <EditVenueModal
+                venue={editingVenue}
+                toast={toast}
+                onClose={() => setEditingVenue(null)}
+                onSaved={(updated) => setVenue(updated)}
+            />
         </div>
     );
 };

@@ -131,10 +131,13 @@ const buildEmailContent = ({ event, booking, recipientName, receiptNumber }) => 
             text: [
                 `Hi ${recipientName || 'there'},`,
                 ``,
-                `Your SpaceShare booking is confirmed.`,
+                `Your SpaceShare booking is confirmed. Your PDF receipt is attached.`,
                 `Reference: ${ref}`,
+                `Venue: ${booking.venueId?.title || 'N/A'}`,
                 `Date: ${dateStr} (${booking.startTime}–${booking.endTime})`,
-                `Amount Paid: KES ${booking.amountPaid} / ${booking.totalAmount}`,
+                `Amount Paid: KES ${Number(booking.amountPaid || 0).toLocaleString()} / ${Number(
+                    booking.totalAmount || 0
+                ).toLocaleString()}`,
                 receiptNumber ? `M-Pesa Receipt: ${receiptNumber}` : null,
             ]
                 .filter(Boolean)
@@ -238,6 +241,63 @@ export const sendBookingEmail = async ({
         });
         await booking.save();
         return { sent: false, error: error?.message };
+    }
+};
+
+export const sendBookingConfirmationWithReceipt = async (bookingId, receiptNumber) => {
+    if (!bookingId) return { skipped: true, reason: 'Missing bookingId' };
+
+    const claimed = await Booking.findOneAndUpdate(
+        {
+            _id: bookingId,
+            status: 'confirmed',
+            confirmationEmailSentAt: null,
+            'emailLogs.event': { $ne: 'confirmation' },
+        },
+        { $set: { confirmationEmailSentAt: new Date() } },
+        { new: true }
+    )
+        .populate('venueId', 'title category location')
+        .populate('renterId', 'fullname email phone')
+        .populate('hostId', 'fullname email phone');
+
+    if (!claimed) {
+        return { skipped: true, reason: 'Confirmation email already claimed or sent' };
+    }
+
+    const recipientEmail = claimed.renterId?.email;
+    if (!recipientEmail) {
+        await Booking.findByIdAndUpdate(bookingId, { $set: { confirmationEmailSentAt: null } });
+        return { skipped: true, reason: 'Missing renter email' };
+    }
+
+    try {
+        const pdfBuffer = await generateReceiptPdfBuffer(claimed);
+        const result = await sendBookingEmail({
+            bookingId: claimed._id,
+            event: 'confirmation',
+            to: recipientEmail,
+            recipientName: claimed.renterId?.fullname,
+            receiptNumber,
+            force: true,
+            attachments: [
+                {
+                    filename: `SpaceShare-Receipt-${claimed.referenceCode}.pdf`,
+                    content: pdfBuffer,
+                    contentType: 'application/pdf',
+                },
+            ],
+        });
+
+        if (!result.sent) {
+            await Booking.findByIdAndUpdate(bookingId, { $set: { confirmationEmailSentAt: null } });
+        }
+
+        return result;
+    } catch (error) {
+        await Booking.findByIdAndUpdate(bookingId, { $set: { confirmationEmailSentAt: null } });
+        console.error('Confirmation PDF receipt email error:', error.message);
+        return { sent: false, error: error.message };
     }
 };
 

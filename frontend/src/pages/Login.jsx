@@ -1,22 +1,23 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 
 const Login = () => {
     const { login, loading } = useAuth();
+    const { toast } = useToast();
     const navigate = useNavigate();
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
-    const [error, setError] = useState('');
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        setError('');
         const res = await login(email, password);
         if (!res.success) {
-            setError(res.message);
+            toast.error(res.message || 'Login failed. Please check your credentials.');
             return;
         }
+        toast.success(`Welcome back${res.user?.fullname ? `, ${res.user.fullname}` : ''}!`);
         navigate(res.user?.role === 'host' ? '/host' : '/bookings');
     };
 
@@ -25,7 +26,6 @@ const Login = () => {
             <div className="card shadow-sm">
                 <div className="card-body p-4">
                     <h4 className="fw-bold mb-3">Sign in to SpaceShare</h4>
-                    {error && <div className="alert alert-danger py-2">{error}</div>}
                     <form onSubmit={handleSubmit}>
                         <div className="mb-3">
                             <label className="form-label">Email</label>

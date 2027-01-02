@@ -1,0 +1,566 @@
+/* ==========================================================================
+   SpaceShare Design Tokens, Role Palettes, Responsive Rules & Motion
+   ========================================================================== */
+
+:root,
+:root[data-theme='light'] {
+    --ss-bg: #f8fafc;
+    --ss-surface: #ffffff;
+    --ss-surface-alt: #f1f5f9;
+    --ss-border: #e2e8f0;
+    --ss-text: #0f172a;
+    --ss-text-muted: #475569;
+    --ss-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --ss-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+    --ss-nav-offset: 5rem;
+
+    /* Default / Guest palette (Teal) */
+    --ss-accent: #0f766e;
+    --ss-accent-hover: #115e59;
+    --ss-accent-rgb: 15, 118, 110;
+    --ss-accent-subtle: rgba(15, 118, 110, 0.12);
+    --ss-accent-border: rgba(15, 118, 110, 0.35);
+    --ss-accent-contrast: #ffffff;
+    --ss-ring: rgba(15, 118, 110, 0.28);
+}
+
+:root[data-theme='dark'] {
+    --ss-bg: #0b1120;
+    --ss-surface: #111827;
+    --ss-surface-alt: #1e293b;
+    --ss-border: #273549;
+    --ss-text: #f1f5f9;
+    --ss-text-muted: #94a3b8;
+    --ss-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --ss-shadow-md: 0 12px 28px rgba(0, 0, 0, 0.45);
+
+    /* Default / Guest dark accent (Teal) */
+    --ss-accent: #2dd4bf;
+    --ss-accent-hover: #14b8a6;
+    --ss-accent-rgb: 45, 212, 191;
+    --ss-accent-subtle: rgba(45, 212, 191, 0.16);
+    --ss-accent-border: rgba(45, 212, 191, 0.38);
+    --ss-accent-contrast: #042f2e;
+    --ss-ring: rgba(45, 212, 191, 0.35);
+}
+
+/* Role-based palettes (Indigo = Admin, Burnt Amber = Host, Emerald = Renter) */
+[data-role='admin'] {
+    --ss-accent: #4f46e5;
+    --ss-accent-hover: #4338ca;
+    --ss-accent-rgb: 79, 70, 229;
+    --ss-accent-subtle: rgba(79, 70, 229, 0.12);
+    --ss-accent-border: rgba(79, 70, 229, 0.35);
+    --ss-accent-contrast: #ffffff;
+    --ss-ring: rgba(79, 70, 229, 0.3);
+}
+
+[data-theme='dark'] [data-role='admin'],
+:root[data-theme='dark'][data-role='admin'] {
+    --ss-accent: #818cf8;
+    --ss-accent-hover: #6366f1;
+    --ss-accent-rgb: 129, 140, 248;
+    --ss-accent-subtle: rgba(129, 140, 248, 0.18);
+    --ss-accent-border: rgba(129, 140, 248, 0.4);
+    --ss-accent-contrast: #0f172a;
+    --ss-ring: rgba(129, 140, 248, 0.35);
+}
+
+[data-role='host'] {
+    --ss-accent: #c2410c;
+    --ss-accent-hover: #9a3412;
+    --ss-accent-rgb: 194, 65, 12;
+    --ss-accent-subtle: rgba(194, 65, 12, 0.12);
+    --ss-accent-border: rgba(194, 65, 12, 0.35);
+    --ss-accent-contrast: #ffffff;
+    --ss-ring: rgba(194, 65, 12, 0.3);
+}
+
+[data-theme='dark'] [data-role='host'],
+:root[data-theme='dark'][data-role='host'] {
+    --ss-accent: #fb923c;
+    --ss-accent-hover: #f97316;
+    --ss-accent-rgb: 251, 146, 60;
+    --ss-accent-subtle: rgba(251, 146, 60, 0.18);
+    --ss-accent-border: rgba(251, 146, 60, 0.4);
+    --ss-accent-contrast: #1c1917;
+    --ss-ring: rgba(251, 146, 60, 0.35);
+}
+
+[data-role='renter'] {
+    --ss-accent: #059669;
+    --ss-accent-hover: #047857;
+    --ss-accent-rgb: 5, 150, 105;
+    --ss-accent-subtle: rgba(5, 150, 105, 0.12);
+    --ss-accent-border: rgba(5, 150, 105, 0.35);
+    --ss-accent-contrast: #ffffff;
+    --ss-ring: rgba(5, 150, 105, 0.3);
+}
+
+[data-theme='dark'] [data-role='renter'],
+:root[data-theme='dark'][data-role='renter'] {
+    --ss-accent: #34d399;
+    --ss-accent-hover: #10b981;
+    --ss-accent-rgb: 52, 211, 153;
+    --ss-accent-subtle: rgba(52, 211, 153, 0.16);
+    --ss-accent-border: rgba(52, 211, 153, 0.38);
+    --ss-accent-contrast: #06281e;
+    --ss-ring: rgba(52, 211, 153, 0.35);
+}
+
+/* Base surfaces & Bootstrap 5.3 token sync */
+html,
+body {
+    background-color: var(--ss-bg);
+    color: var(--ss-text);
+    overflow-x: clip;
+}
+
+.ss-shell {
+    min-height: 100vh;
+    background-color: var(--ss-bg);
+    color: var(--ss-text);
+    --bs-body-bg: var(--ss-bg);
+    --bs-body-color: var(--ss-text);
+    --bs-border-color: var(--ss-border);
+}
+
+.ss-shell,
+[data-role='admin'],
+[data-role='host'],
+[data-role='renter'],
+[data-role='guest'] {
+    --bs-primary: var(--ss-accent);
+    --bs-primary-rgb: var(--ss-accent-rgb);
+    --bs-link-color: var(--ss-accent);
+    --bs-link-hover-color: var(--ss-accent-hover);
+    --bs-focus-ring-color: var(--ss-ring);
+}
+
+.card,
+.modal-content,
+.list-group-item,
+.dropdown-menu {
+    background-color: var(--ss-surface);
+    color: var(--ss-text);
+    border-color: var(--ss-border);
+}
+
+.form-control,
+.form-select,
+.input-group-text {
+    background-color: var(--ss-surface);
+    color: var(--ss-text);
+    border-color: var(--ss-border);
+}
+
+.form-control::placeholder {
+    color: var(--ss-text-muted);
+    opacity: 0.85;
+}
+
+.text-muted {
+    color: var(--ss-text-muted) !important;
+}
+
+.table {
+    --bs-table-bg: var(--ss-surface);
+    --bs-table-color: var(--ss-text);
+    --bs-table-border-color: var(--ss-border);
+    --bs-table-hover-bg: var(--ss-surface-alt);
+    --bs-table-hover-color: var(--ss-text);
+}
+
+.table thead.sticky-top th,
+.table-responsive .table thead th {
+    background-color: var(--ss-surface-alt);
+    color: var(--ss-text);
+    border-bottom-color: var(--ss-border);
+    z-index: 2;
+}
+
+/* Adaptive Navbar (light & dark + role accent) */
+.ss-navbar {
+    background: rgba(11, 17, 32, 0.94);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    padding-top: 0.55rem;
+    padding-bottom: 0.55rem;
+    z-index: 1030;
+}
+
+:root[data-theme='light'] .ss-navbar--adaptive {
+    background: rgba(255, 255, 255, 0.96);
+    border-bottom: 1px solid var(--ss-border);
+}
+
+.ss-brand-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background-color: var(--ss-accent);
+    box-shadow: 0 0 0 4px var(--ss-accent-subtle);
+}
+
+.ss-navbar--adaptive .navbar-brand,
+.ss-navbar--adaptive .ss-user-name {
+    color: #f8fafc;
+}
+
+:root[data-theme='light'] .ss-navbar--adaptive .navbar-brand,
+:root[data-theme='light'] .ss-navbar--adaptive .ss-user-name {
+    color: var(--ss-text);
+}
+
+.ss-navbar--adaptive .navbar-toggler {
+    color: #f8fafc;
+}
+
+:root[data-theme='light'] .ss-navbar--adaptive .navbar-toggler {
+    color: var(--ss-text);
+}
+
+:root[data-theme='light'] .ss-navbar--adaptive .navbar-toggler-icon {
+    filter: invert(1) grayscale(100%);
+}
+
+.ss-navbar--adaptive .nav-link {
+    border-radius: 0.5rem;
+    font-size: 0.925rem;
+    font-weight: 500;
+    color: rgba(241, 245, 249, 0.82);
+}
+
+:root[data-theme='light'] .ss-navbar--adaptive .nav-link {
+    color: var(--ss-text-muted);
+}
+
+.ss-navbar--adaptive .nav-link:hover,
+.ss-navbar--adaptive .nav-link:focus-visible {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme='light'] .ss-navbar--adaptive .nav-link:hover,
+:root[data-theme='light'] .ss-navbar--adaptive .nav-link:focus-visible {
+    color: var(--ss-text);
+    background-color: var(--ss-accent-subtle);
+}
+
+.ss-navbar--adaptive .nav-link.active {
+    color: #ffffff !important;
+    background-color: rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 -2px 0 var(--ss-accent);
+}
+
+:root[data-theme='light'] .ss-navbar--adaptive .nav-link.active {
+    color: var(--ss-accent-hover) !important;
+    background-color: var(--ss-accent-subtle);
+}
+
+.ss-navbar--adaptive .ss-user-chip {
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+:root[data-theme='light'] .ss-navbar--adaptive .ss-user-chip {
+    background-color: var(--ss-surface-alt);
+    border: 1px solid var(--ss-border);
+}
+
+.ss-nav-badge {
+    background-color: var(--ss-accent);
+    color: var(--ss-accent-contrast);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+
+.ss-navbar--adaptive .ss-nav-toggle,
+.ss-navbar--adaptive .ss-nav-outline {
+    color: #f1f5f9;
+    border-color: rgba(255, 255, 255, 0.28);
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+:root[data-theme='light'] .ss-navbar--adaptive .ss-nav-toggle,
+:root[data-theme='light'] .ss-navbar--adaptive .ss-nav-outline {
+    color: var(--ss-text);
+    border-color: var(--ss-border);
+    background-color: var(--ss-surface);
+}
+
+.ss-navbar--adaptive .ss-nav-toggle:hover,
+.ss-navbar--adaptive .ss-nav-toggle:focus-visible,
+.ss-navbar--adaptive .ss-nav-outline:hover,
+.ss-navbar--adaptive .ss-nav-outline:focus-visible {
+    color: var(--ss-accent-contrast);
+    border-color: var(--ss-accent);
+    background-color: var(--ss-accent);
+}
+
+/* Role accent hooks */
+.ss-role-banner {
+    border-left: 4px solid var(--ss-accent);
+    background: linear-gradient(90deg, var(--ss-accent-subtle), transparent 75%);
+}
+
+.ss-role-badge {
+    background-color: var(--ss-accent-subtle);
+    color: var(--ss-accent);
+    border: 1px solid var(--ss-accent-border);
+    font-weight: 600;
+    text-transform: capitalize;
+}
+
+:root[data-theme='light'] .ss-role-badge {
+    color: var(--ss-accent-hover);
+}
+
+.ss-role-surface {
+    background-color: var(--ss-surface);
+    border: 1px solid var(--ss-accent-border);
+    box-shadow: inset 0 3px 0 var(--ss-accent), var(--ss-shadow-sm);
+}
+
+/* Booking / reservation card polish (explicitly role-scoped) */
+.ss-booking-card {
+    --bs-primary: var(--ss-accent);
+    --bs-primary-rgb: var(--ss-accent-rgb);
+    border-radius: 1rem;
+    background-color: var(--ss-surface);
+    border: 1px solid var(--ss-accent-border);
+    box-shadow: inset 0 3px 0 var(--ss-accent), var(--ss-shadow-md);
+    overflow: hidden;
+    z-index: 10;
+}
+
+.ss-booking-card-header {
+    padding: 1rem 1.25rem;
+    background: linear-gradient(135deg, var(--ss-accent-subtle), transparent 78%);
+    border-bottom: 1px solid var(--ss-accent-border);
+}
+
+.ss-booking-card .form-label {
+    font-weight: 500;
+    color: var(--ss-text-muted);
+    margin-bottom: 0.35rem;
+}
+
+.ss-booking-card .form-control {
+    border-radius: 0.65rem;
+    padding: 0.58rem 0.8rem;
+}
+
+.ss-booking-card .form-control:focus {
+    border-color: var(--ss-accent);
+    box-shadow: 0 0 0 0.2rem var(--ss-ring);
+}
+
+.ss-booking-card .ss-role-badge {
+    background-color: var(--ss-accent-subtle);
+    color: var(--ss-accent);
+    border-color: var(--ss-accent-border);
+}
+
+:root[data-theme='light'] .ss-booking-card .ss-role-badge {
+    color: var(--ss-accent-hover);
+}
+
+.ss-booking-card .btn-primary,
+.ss-booking-card .ss-booking-submit {
+    --bs-btn-bg: var(--ss-accent);
+    --bs-btn-border-color: var(--ss-accent);
+    --bs-btn-color: var(--ss-accent-contrast);
+    --bs-btn-hover-bg: var(--ss-accent-hover);
+    --bs-btn-hover-border-color: var(--ss-accent-hover);
+    --bs-btn-hover-color: var(--ss-accent-contrast);
+    background-color: var(--ss-accent) !important;
+    border-color: var(--ss-accent) !important;
+    color: var(--ss-accent-contrast) !important;
+    border-radius: 0.65rem;
+    padding: 0.72rem 1rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+}
+
+.ss-booking-card .btn-primary:hover,
+.ss-booking-card .btn-primary:focus-visible,
+.ss-booking-card .ss-booking-submit:hover,
+.ss-booking-card .ss-booking-submit:focus-visible {
+    background-color: var(--ss-accent-hover) !important;
+    border-color: var(--ss-accent-hover) !important;
+    color: var(--ss-accent-contrast) !important;
+}
+
+.btn-primary,
+.ss-btn-accent {
+    --bs-btn-bg: var(--ss-accent);
+    --bs-btn-border-color: var(--ss-accent);
+    --bs-btn-color: var(--ss-accent-contrast);
+    --bs-btn-hover-bg: var(--ss-accent-hover);
+    --bs-btn-hover-border-color: var(--ss-accent-hover);
+    --bs-btn-hover-color: var(--ss-accent-contrast);
+    --bs-btn-active-bg: var(--ss-accent-hover);
+    --bs-btn-active-border-color: var(--ss-accent-hover);
+    --bs-btn-active-color: var(--ss-accent-contrast);
+    background-color: var(--ss-accent);
+    border-color: var(--ss-accent);
+    color: var(--ss-accent-contrast);
+}
+
+.btn-primary:hover,
+.btn-primary:focus-visible,
+.ss-btn-accent:hover,
+.ss-btn-accent:focus-visible {
+    background-color: var(--ss-accent-hover);
+    border-color: var(--ss-accent-hover);
+    color: var(--ss-accent-contrast);
+}
+
+[data-role] .btn-outline-primary {
+    --bs-btn-color: var(--ss-accent);
+    --bs-btn-border-color: var(--ss-accent);
+    --bs-btn-hover-bg: var(--ss-accent);
+    --bs-btn-hover-border-color: var(--ss-accent);
+    --bs-btn-hover-color: var(--ss-accent-contrast);
+    --bs-btn-active-bg: var(--ss-accent-hover);
+    --bs-btn-active-border-color: var(--ss-accent-hover);
+    --bs-btn-active-color: var(--ss-accent-contrast);
+}
+
+:root[data-theme='light'] [data-role] .btn-outline-primary {
+    --bs-btn-color: var(--ss-accent-hover);
+    --bs-btn-border-color: var(--ss-accent);
+}
+
+[data-role] .form-check-input:checked,
+[data-role] .page-item.active .page-link,
+[data-role] .nav-pills .nav-link.active {
+    background-color: var(--ss-accent);
+    border-color: var(--ss-accent);
+    color: var(--ss-accent-contrast);
+}
+
+.nav-tabs {
+    border-bottom-color: var(--ss-border);
+}
+
+.nav-tabs .nav-link {
+    color: var(--ss-text-muted);
+}
+
+.nav-tabs .nav-link.active {
+    color: var(--ss-accent);
+    border-color: var(--ss-border) var(--ss-border) var(--ss-surface);
+    background-color: var(--ss-surface);
+    font-weight: 600;
+}
+
+.form-control:focus,
+.form-select:focus,
+.btn:focus-visible {
+    border-color: var(--ss-accent);
+    box-shadow: 0 0 0 0.2rem var(--ss-ring);
+}
+
+.sticky-top.ss-sticky-offset {
+    top: var(--ss-nav-offset);
+}
+
+/* Bounded scroll containers */
+.ss-scroll-table {
+    max-height: min(62vh, 520px);
+    overflow: auto;
+    border: 1px solid var(--ss-border);
+    border-radius: 0.5rem;
+    box-shadow: var(--ss-shadow-sm);
+    -webkit-overflow-scrolling: touch;
+}
+
+/* Responsive polish */
+@media (max-width: 767.98px) {
+    .ss-sticky-lg {
+        position: static !important;
+    }
+
+    .ss-toolbar-actions {
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+        gap: 0.5rem;
+    }
+
+    .nav-tabs {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .nav-tabs::-webkit-scrollbar {
+        display: none;
+    }
+
+    .nav-tabs .nav-link {
+        white-space: nowrap;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .ss-theme-toggle-label {
+        display: none;
+    }
+}
+
+/* Motion (strictly opt-in to no-preference) */
+@media (prefers-reduced-motion: no-preference) {
+
+    .card,
+    .btn,
+    .nav-link,
+    .form-control,
+    .form-select,
+    .ss-shell {
+        transition:
+            background-color 180ms ease,
+            border-color 180ms ease,
+            color 180ms ease,
+            transform 180ms ease,
+            box-shadow 180ms ease;
+    }
+
+    .card.ss-hover-lift:hover {
+        transform: translateY(-2px);
+        box-shadow: var(--ss-shadow-md);
+    }
+
+    .modal.show .modal-dialog {
+        animation: ssModalIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+}
+
+@keyframes ssModalIn {
+    from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.985);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
